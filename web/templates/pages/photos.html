@@ -1,0 +1,25 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-camera"></use></svg> PHOTOS</div>
+    <h1>照片</h1>
+    <p>从文章里走出来的 {{.PhotoTotal}} 张照片，按时间排列。</p>
+  </div>
+</div>
+<div class="container">
+  {{range .Photos}}
+  <section class="photo-group reveal">
+    <div class="photo-date"><span>{{date .Date "2006"}}</span><strong>{{date .Date "01.02"}}</strong><em>{{len .Photos}} 张</em></div>
+    <div class="photo-grid">
+      {{range .Photos}}
+      <a class="photo-item" href="{{.URL}}" data-caption="{{.PostTitle}}" data-href="/post/{{.PostID}}">
+        <img src="{{.URL}}" alt="{{.PostTitle}}" loading="lazy">
+        <span class="photo-caption">{{.PostTitle}}</span>
+      </a>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+  {{if not .Photos}}<div class="empty-state"><svg class="icon"><use href="#i-camera"></use></svg><h3>还没有照片</h3><p>在文章里插入上传的图片，就会自动出现在这里。</p></div>{{end}}
+</div>
+{{template "footer" .}}

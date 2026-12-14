@@ -1,0 +1,22 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-bell"></use></svg> NOTIFY</div>
+    <h1>邮件退订</h1>
+    <p>管理评论回复的邮件提醒。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <section class="side-card">
+      <div class="side-head">
+        <svg class="icon"><use href="#i-bell"></use></svg>
+        <span>{{if .UnsubOK}}退订成功{{else}}退订结果{{end}}</span>
+      </div>
+      <p class="{{if .UnsubOK}}muted{{end}}">{{.UnsubMsg}}</p>
+      <p style="margin-top:var(--ds-space-4)"><a class="btn btn-primary" href="/">返回首页</a></p>
+    </section>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

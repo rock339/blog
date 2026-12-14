@@ -1,0 +1,66 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-zap"></use></svg> MOMENTS</div>
+    <h1>瞬间</h1>
+    <p>一些没有长到可以成为文章的片段。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <div class="moment-list">
+      {{range .Moments}}
+      <article class="moment-card reveal" id="moment-{{.ID}}">
+        <div class="moment-date">
+          <strong>{{date .CreatedAt "02"}}</strong>
+          <span>{{date .CreatedAt "2006/01"}}</span>
+        </div>
+        <div class="moment-main">
+          <div class="moment-body">{{.Content}}</div>
+          {{if .Images}}
+          <div class="moment-images count-{{len .Images}}">
+            {{range .Images}}<img src="{{.}}" alt="" loading="lazy">{{end}}
+          </div>
+          {{end}}
+          <div class="moment-meta">
+            {{if .Location}}<span><svg class="icon icon-xs"><use href="#i-map"></use></svg>{{.Location}}</span>{{end}}
+            {{range .Tags}}<a class="chip chip-ghost" href="/tag/{{.}}">#{{.}}</a>{{end}}
+            <span class="moment-time">{{date .CreatedAt "15:04"}}</span>
+          </div>
+          <div class="moment-actions">
+            {{if $.B "moments_likes"}}
+            <button class="moment-like" data-id="{{.ID}}"><svg class="icon icon-xs"><use href="#i-heart"></use></svg><span>{{.Likes}}</span></button>
+            {{end}}
+            <span class="moment-comment-count"><svg class="icon icon-xs"><use href="#i-message"></use></svg>{{len (index $.MomentComments .ID)}}</span>
+            {{if $.B "moments_comment"}}<button class="moment-comment-toggle" data-target="momentForm-{{.ID}}">评论</button>{{end}}
+          </div>
+
+          {{if $.B "moments_comment"}}
+          <div class="moment-comments">
+            {{range index $.MomentComments .ID}}
+            <div class="moment-comment">
+              <strong>{{.Author}}</strong>
+              <div>{{.Content}}</div>
+              <time>{{relTime .CreatedAt}}</time>
+            </div>
+            {{end}}
+            <form class="moment-form" id="momentForm-{{.ID}}" data-moment-id="{{.ID}}" hidden>
+              <div class="moment-form-row">
+                <input name="author" placeholder="昵称" maxlength="32" required>
+                <input name="email" type="email" placeholder="邮箱（可选）" maxlength="120">
+              </div>
+              <textarea name="content" rows="2" placeholder="回复这条瞬间…" maxlength="800" required></textarea>
+              <button class="btn btn-primary btn-sm" type="submit">发送</button>
+            </form>
+          </div>
+          {{end}}
+        </div>
+      </article>
+      {{end}}
+      {{if not .Moments}}<div class="empty-state"><svg class="icon"><use href="#i-zap"></use></svg><h3>还没有瞬间</h3><p>去后台记录第一条吧。</p></div>{{end}}
+    </div>
+    {{template "pagination" .Pagination}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

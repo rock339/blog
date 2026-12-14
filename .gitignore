@@ -1,0 +1,42 @@
+# 运行时数据：数据库（含密码哈希/会话/设置密钥）、上传、备份、页面缓存
+data/
+data*/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+backups/
+uploads/
+
+# 本地敏感信息 / 临时调试文件
+.c.txt
+.s.json
+.cookies*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 构建产物
+/blog
+blog.exe
+/blog-*
+/dist/
+/bin/
+*.test
+*.out
+
+# 日志与系统/编辑器文件
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 临时目录与截图/分享包
+/tmp/
+.screenshots/
+.trae-html-share-packages/

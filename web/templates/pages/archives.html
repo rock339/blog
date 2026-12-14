@@ -1,0 +1,47 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-archive"></use></svg> ARCHIVES</div>
+    <h1>归档</h1>
+    <p>{{if .Year}}{{.Year}} 年 · {{end}}共 {{.Pagination.Total}} 篇文章，顺着时间往下走。</p>
+    <div class="quick-filters">
+      <a class="chip {{if not .Year}}is-active{{end}}" href="/archives">全部年份</a>
+      {{range .Archive}}<a class="chip chip-ghost" href="/archives?year={{.Year}}">{{.Year}}<em>{{len .Posts}}</em></a>{{end}}
+    </div>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    {{if .Archive}}
+    <section class="archive-chart-card" id="archiveChart">
+      <div class="chart-axis-title">文章总览 · {{.Pagination.Total}} 篇</div>
+      <div class="chart-bars">
+        {{range .Archive}}
+        <a class="chart-bar" href="/archives?year={{.Year}}" data-count="{{len .Posts}}" title="{{.Year}} 年 · {{len .Posts}} 篇">
+          <span class="bar"></span>
+          <em>{{.Year}}</em>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+    {{range .Archive}}
+    <section class="archive-group reveal">
+      <div class="archive-year"><span>{{.Year}}</span><em>{{len .Posts}} 篇</em></div>
+      <div class="archive-list">
+        {{range .Posts}}
+        <a class="archive-item" href="/post/{{.ID}}">
+          <time>{{date .CreatedAt "01-02"}}</time>
+          <span class="archive-dot"></span>
+          <strong>{{.Title}}</strong>
+          <em>{{if .CategoryName}}{{.CategoryName}}{{end}}</em>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+    {{if not .Archive}}<div class="empty-state"><svg class="icon"><use href="#i-archive"></use></svg><h3>还没有可归档的文章</h3></div>{{end}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

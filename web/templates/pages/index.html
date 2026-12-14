@@ -1,0 +1,34 @@
+{{template "head" .}}
+<section class="hero hero-full" data-wallpaper="{{.BannerImage}}">
+  <div class="hero-bg" style="background-image:url('{{.BannerImage}}')"></div>
+  <div class="hero-veil"></div>
+  <div class="hero-inner container">
+    <h1 class="hero-title">{{.BannerTitle}}</h1>
+    <p class="hero-sub">
+      <span id="typewriter" data-texts="{{.S "home_typewriter_text"}}">{{.BannerSub}}</span><span class="caret"></span>
+    </p>
+  </div>
+  <div class="hero-scroll"><svg class="icon"><use href="#i-down"></use></svg></div>
+</section>
+
+<div class="container layout">
+  <div class="content-main">
+    <ul class="post-list {{if or (eq (.S "home_layout") "grid") (eq (.S "home_layout") "mixed")}}is-tile{{else}}is-list{{end}}">
+      {{if .Posts}}
+        {{range $i, $p := .Posts}}
+          {{template "post_card" (dict "Post" $p "Large" false)}}
+        {{end}}
+      {{else}}
+        <li class="empty-state">
+          <svg class="icon"><use href="#i-book"></use></svg>
+          <h3>还没有文章</h3>
+          <p>去后台写下第一篇吧。</p>
+        </li>
+      {{end}}
+    </ul>
+
+    {{template "pagination" .Pagination}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

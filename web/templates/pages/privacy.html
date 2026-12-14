@@ -1,0 +1,15 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-shield"></use></svg> PRIVACY</div>
+    <h1>隐私政策</h1>
+    <p>本站如何收集、使用与保护你的信息。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <article class="privacy-card prose reveal">{{.PrivacyHTML}}</article>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

@@ -1,0 +1,49 @@
+{{template "head" .}}
+<article class="post-page project-page">
+  <div class="container">
+    <nav class="breadcrumb">
+      <a href="/">首页</a><svg class="icon icon-xs"><use href="#i-right"></use></svg>
+      <a href="/projects">项目</a><svg class="icon icon-xs"><use href="#i-right"></use></svg>
+      <span>{{.Project.Name}}</span>
+    </nav>
+    <header class="project-header">
+      <div class="project-hero-icon"><svg class="icon"><use href="#i-code"></use></svg></div>
+      <div class="project-hero-body">
+        <h1>{{.Project.Name}}</h1>
+        <p>{{.Project.Description}}</p>
+        <div class="project-hero-meta">
+          {{if .Project.Language}}<span class="lang-dot" data-lang="{{.Project.Language}}">{{.Project.Language}}</span>{{end}}
+          {{if .Project.Stars}}<span><svg class="icon icon-xs"><use href="#i-sparkles"></use></svg>{{.Project.Stars}} stars</span>{{end}}
+          {{if .Project.PushedAt}}<span><svg class="icon icon-xs"><use href="#i-clock"></use></svg>更新于 {{date .Project.PushedAt "2006-01-02"}}</span>{{end}}
+        </div>
+      </div>
+      {{if .Project.URL}}<a class="btn btn-primary" href="{{.Project.URL}}" target="_blank" rel="noopener"><svg class="icon"><use href="#i-github"></use></svg> 查看仓库</a>{{end}}
+    </header>
+
+    {{if .Project.Languages}}
+    <div class="lang-bar">
+      {{range .Project.Languages}}<span class="lang-seg" data-lang="{{.Name}}" title="{{.Name}} {{percent .Percent}}" style="width:{{percent .Percent}}%"></span>{{end}}
+    </div>
+    <div class="lang-legend">
+      {{range .Project.Languages}}<span><i class="lang-dot" data-lang="{{.Name}}"></i>{{.Name}} {{percent .Percent}}</span>{{end}}
+    </div>
+    {{end}}
+
+    {{if .Project.Topics}}
+    <div class="post-tags">{{range .Project.Topics}}<span class="chip chip-ghost"># {{.}}</span>{{end}}</div>
+    {{end}}
+
+    <div class="layout">
+      <div class="content-main">
+        <div class="prose">{{.ProjectMD}}</div>
+        <div class="copyright-card">
+          <div class="copyright-head"><svg class="icon"><use href="#i-code"></use></svg> 项目信息</div>
+          <p>{{if .Project.GitHubRepo}}仓库：<strong>{{.Project.GitHubRepo}}</strong>{{else}}本项目为站内项目{{end}}</p>
+          {{if .Project.URL}}<p>地址：<a href="{{.Project.URL}}" target="_blank" rel="noopener">{{.Project.URL}}</a></p>{{end}}
+        </div>
+      </div>
+      {{template "aside" .}}
+    </div>
+  </div>
+</article>
+{{template "footer" .}}

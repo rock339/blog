@@ -1,0 +1,30 @@
+{{define "post_card"}}
+{{$p := .Post}}
+<li class="item card">
+  <a class="cover" href="/post/{{$p.ID}}" title="{{$p.Title}}" aria-label="{{$p.Title}}">
+    {{if $p.Cover}}
+      <img src="{{$p.Cover}}" alt="{{$p.Title}}" loading="lazy">
+    {{else}}
+      <span class="cover-placeholder"><svg class="icon"><use href="#i-book"></use></svg><em>{{$p.Title}}</em></span>
+    {{end}}
+    {{if $p.Featured}}<span class="card-pin"><svg class="icon icon-xs"><use href="#i-zap"></use></svg>精选</span>{{end}}
+  </a>
+  <div class="info">
+    <a class="title" href="/post/{{$p.ID}}" title="{{$p.Title}}">{{$p.Title}}</a>
+    <div class="data">
+      {{if or (gt $p.CommentCount 0) (gt $p.Views 0)}}
+      <div class="row">
+        {{if gt $p.CommentCount 0}}<span class="wp comment"><svg class="icon icon-xs"><use href="#i-message"></use></svg><span>评论 {{$p.CommentCount}}</span></span>{{end}}
+        {{if gt $p.Views 0}}<span class="wp visit"><svg class="icon icon-xs"><use href="#i-eye"></use></svg><span>预览 {{$p.Views}}</span></span>{{end}}
+      </div>
+      {{end}}
+      <div class="row">
+        <span class="wp publishTime"><svg class="icon icon-xs"><use href="#i-calendar"></use></svg><time datetime="{{dateISO $p.CreatedAt}}">发布于 {{date $p.CreatedAt "2006-01-02 15:04"}}</time></span>
+        {{if gt $p.ReadTime 0}}<span class="wp readtime"><svg class="icon icon-xs"><use href="#i-clock"></use></svg><span>约 {{$p.ReadTime}} 分钟</span></span>{{end}}
+        {{if $p.CategoryName}}<span class="wp category"><svg class="icon icon-xs"><use href="#i-folder"></use></svg><span class="cys"><a class="link" href="/category/{{$p.CategorySlug}}">{{$p.CategoryName}}</a></span></span>{{end}}
+      </div>
+    </div>
+    <div class="excerpt">{{$p.Excerpt}}</div>
+  </div>
+</li>
+{{end}}

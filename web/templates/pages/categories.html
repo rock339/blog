@@ -1,0 +1,27 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-folder"></use></svg> CATEGORIES</div>
+    <h1>分类</h1>
+    <p>按主题把文章收进不同的抽屉。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <div class="category-grid">
+      {{range .Categories}}
+      <a class="category-card" href="/category/{{.Slug}}">
+        <div class="category-icon"><svg class="icon"><use href="#i-folder"></use></svg></div>
+        <div class="category-body">
+          <strong>{{.Name}}</strong>
+          <span>{{if .Description}}{{.Description}}{{else}}这个分类还没有介绍{{end}}</span>
+        </div>
+        <em>{{.Count}}</em>
+      </a>
+      {{end}}
+      {{if not .Categories}}<div class="empty-state"><svg class="icon"><use href="#i-folder"></use></svg><h3>还没有分类</h3></div>{{end}}
+    </div>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

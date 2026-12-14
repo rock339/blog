@@ -1,0 +1,39 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-file"></use></svg> ARCHIVE</div>
+    <h1>文章</h1>
+    <p>共 {{.Pagination.Total}} 篇，按时间与心情排列。</p>
+    <form class="filter-bar" action="/search" method="get">
+      <div class="filter-search">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input name="q" value="{{.Query}}" placeholder="搜索标题或正文…">
+      </div>
+      <button class="btn btn-primary" type="submit">搜索</button>
+    </form>
+    <div class="quick-filters">
+      <a class="chip {{if not .Tag}}is-active{{end}}" href="/posts">全部</a>
+      {{range $i, $t := .Tags}}{{if lt $i 10}}<a class="chip chip-ghost" href="/tag/{{$t.Name}}">#{{$t.Name}}</a>{{end}}{{end}}
+    </div>
+  </div>
+</div>
+
+<div class="container layout">
+  <div class="content-main">
+    <div class="section-head">
+      <h2><svg class="icon"><use href="#i-file"></use></svg>
+        {{if .Query}}搜索“{{.Query}}”{{else if .Tag}}#{{.Tag}}{{else if .Year}}{{.Year}} 年{{else}}全部文章{{end}}
+      </h2>
+      <span class="muted small">{{.Pagination.Total}} 篇</span>
+    </div>
+    <ul class="post-list">
+      {{range .Posts}}{{template "post_card" (dict "Post" . "Large" false)}}{{end}}
+      {{if not .Posts}}
+      <li class="empty-state"><svg class="icon"><use href="#i-search"></use></svg><h3>没有找到内容</h3><p>换个关键词试试。</p></li>
+      {{end}}
+    </ul>
+    {{template "pagination" .Pagination}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

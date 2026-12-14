@@ -1,0 +1,11 @@
+{{template "head" .}}
+<div class="error-page">
+  <div class="error-art"><span>5</span><span class="error-zero"><svg class="icon"><use href="#i-cloud"></use></svg></span><span>0</span></div>
+  <h1>服务器开小差了</h1>
+  <p>请求处理失败，请稍后重试。如果持续出现，请检查服务日志。</p>
+  <div class="error-actions">
+    <a class="btn btn-primary" href="/"><svg class="icon"><use href="#i-home"></use></svg> 回到首页</a>
+    <a class="btn btn-ghost" href="javascript:location.reload()"><svg class="icon"><use href="#i-refresh"></use></svg> 刷新页面</a>
+  </div>
+</div>
+{{template "footer" .}}

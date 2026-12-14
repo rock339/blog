@@ -1,0 +1,44 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-search"></use></svg> SEARCH</div>
+    <h1>搜索</h1>
+    <p>{{if .Query}}“{{.Query}}” 的结果：{{.Pagination.Total}} 篇{{else}}输入关键词，在文章里找答案。{{end}}</p>
+    <form class="filter-bar" action="/search" method="get">
+      <div class="filter-search">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input name="q" value="{{.Query}}" placeholder="搜索标题、正文…" autofocus>
+      </div>
+      <button class="btn btn-primary" type="submit">搜索</button>
+    </form>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    {{if .Query}}
+      <div class="search-result-list">
+        {{range .Posts}}
+        <a class="search-result" href="/post/{{.ID}}">
+          <div class="search-result-cover">{{if .Cover}}<img src="{{.Cover}}" alt="" loading="lazy">{{else}}<span class="cover-placeholder"><svg class="icon"><use href="#i-book"></use></svg></span>{{end}}</div>
+          <div class="search-result-body">
+            <strong>{{.Title}}</strong>
+            <p>{{.Excerpt}}</p>
+            <span>{{date .CreatedAt "2006-01-02"}} · {{.ReadTime}} 分钟{{if .CategoryName}} · {{.CategoryName}}{{end}}</span>
+          </div>
+        </a>
+        {{end}}
+      </div>
+      {{if not .Posts}}<div class="empty-state"><svg class="icon"><use href="#i-search"></use></svg><h3>没有找到相关内容</h3><p>换一个关键词试试，或者 <a href="/archives">按归档浏览</a>。</p></div>{{end}}
+      {{template "pagination" .Pagination}}
+    {{else}}
+      <div class="search-suggest">
+        <h3>可以试试这些</h3>
+        <div class="tag-cloud">
+          {{range .Tags}}<a class="chip chip-ghost" href="/tag/{{.Name}}">#{{.Name}}</a>{{end}}
+        </div>
+      </div>
+    {{end}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

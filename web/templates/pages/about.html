@@ -1,0 +1,91 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-user"></use></svg> ABOUT</div>
+    <h1>关于</h1>
+    <p>{{.S "about_intro" | default .Site.Bio}}</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <div class="about-layout">
+      <section class="about-card about-intro-card reveal">
+        <div class="about-intro">
+          <img src="{{.Site.Avatar | default "/static/img/avatar.svg"}}" alt="{{.Site.Author}}">
+          <div style="flex:1;min-width:200px">
+            <h1>{{.Site.Author}}</h1>
+            <p>{{.Site.Bio}}</p>
+            <div class="about-meta">
+              <span><svg class="icon icon-xs"><use href="#i-calendar"></use></svg>建站 {{.Site.Birthday}}</span>
+              <span><svg class="icon icon-xs"><use href="#i-clock"></use></svg>已运行 {{.Site.RunDays}} 天</span>
+              {{if .Site.Email}}<span><svg class="icon icon-xs"><use href="#i-mail"></use></svg>{{.Site.Email}}</span>{{end}}
+              <span><a href="/feed.xml" target="_blank" rel="noopener"><svg class="icon icon-xs"><use href="#i-rss"></use></svg>RSS</a></span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="about-card about-now reveal">
+        <h2><svg class="icon"><use href="#i-sparkles"></use></svg> 现在</h2>
+        <p>{{.S "about_now"}}</p>
+      </section>
+    </div>
+
+    {{if .Skills}}
+    <section class="about-section reveal">
+      <h2>技能与工具</h2>
+      <div class="about-chips">
+        {{range .Skills}}<span class="about-chip">{{.Name}}</span>{{end}}
+      </div>
+    </section>
+    {{end}}
+
+    {{if .AboutHTML}}
+    <section class="about-section reveal">
+      <h2>关于这个站点</h2>
+      <div class="prose about-prose">{{.AboutHTML}}</div>
+    </section>
+    {{end}}
+
+    {{if .Projects}}
+    <section class="about-section reveal">
+      <h2>在做的事</h2>
+      <div class="about-projects">
+        {{range .Projects}}
+        <a class="about-project" href="{{.URL | default (printf "/projects/%d" .ID)}}"{{if .URL}} target="_blank" rel="noopener"{{end}}>
+          <strong>{{.Name}}</strong>
+          <span>{{.Description}}</span>
+          <em>{{if .Language}}{{.Language}}{{else}}项目{{end}}{{if .Stars}} · ★ {{.Stars}}{{end}}</em>
+        </a>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    {{if and (.B "timeline_enable") .Timeline}}
+    <section class="about-section timeline-section">
+      <h2>时间线</h2>
+      <div class="timeline">
+        {{range .Timeline}}
+        <div class="timeline-item reveal">
+          <div class="timeline-date">{{.Date}}</div>
+          <div class="timeline-dot"></div>
+          <div class="timeline-content">{{.Content}}</div>
+        </div>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+    <section class="about-section reveal">
+      <h2>联系我</h2>
+      <div class="about-chips">
+        {{if .Site.Email}}<a class="about-chip" href="mailto:{{.Site.Email}}"><svg class="icon icon-xs"><use href="#i-mail"></use></svg> 邮箱</a>{{end}}
+        {{if .Site.GitHub}}<a class="about-chip" href="{{.Site.GitHub}}" target="_blank" rel="noopener"><svg class="icon icon-xs"><use href="#i-github"></use></svg> GitHub</a>{{end}}
+        <a class="about-chip" href="/feed.xml" target="_blank" rel="noopener"><svg class="icon icon-xs"><use href="#i-rss"></use></svg> RSS</a>
+        <a class="about-chip" href="/links" rel="noopener"><svg class="icon icon-xs"><use href="#i-link"></use></svg> 友链</a>
+      </div>
+    </section>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

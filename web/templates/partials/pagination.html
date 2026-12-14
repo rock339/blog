@@ -1,0 +1,17 @@
+{{define "pagination"}}
+{{if gt .TotalPages 1}}
+<nav class="pagination" aria-label="分页">
+  {{if .HasPrev}}<a class="page-btn page-prev" href="{{.PrevURL}}" rel="prev"><svg class="icon"><use href="#i-left"></use></svg><span>上一页</span></a>{{else}}<span class="page-btn is-disabled"><svg class="icon"><use href="#i-left"></use></svg><span>上一页</span></span>{{end}}
+  <div class="page-numbers">
+    {{if gt (index .Pages 0) 1}}<a class="page-num" href="{{.BaseURL}}?page=1">1</a>{{if gt (index .Pages 0) 2}}<span class="page-ellipsis">…</span>{{end}}{{end}}
+    {{range .Pages}}
+      {{if eq . $.Page}}<span class="page-num is-current">{{.}}</span>{{else}}<a class="page-num" href="{{$.BaseURL}}?page={{.}}">{{.}}</a>{{end}}
+    {{end}}
+    {{$last := index .Pages (sub (len .Pages) 1)}}
+    {{if lt $last .TotalPages}}<a class="page-num" href="{{.BaseURL}}?page={{.TotalPages}}">{{.TotalPages}}</a>{{end}}
+  </div>
+  {{if .HasNext}}<a class="page-btn page-next" href="{{.NextURL}}" rel="next"><span>下一页</span><svg class="icon"><use href="#i-right"></use></svg></a>{{else}}<span class="page-btn is-disabled"><span>下一页</span><svg class="icon"><use href="#i-right"></use></svg></span>{{end}}
+</nav>
+<p class="pagination-info">第 {{.Page}} / {{.TotalPages}} 页 · 共 {{.Total}} 条</p>
+{{end}}
+{{end}}

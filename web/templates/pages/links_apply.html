@@ -1,0 +1,48 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-link"></use></svg> APPLY</div>
+    <h1>申请友链</h1>
+    <p>请先把自己的站点加上本站链接，再提交申请。</p>
+  </div>
+</div>
+<div class="container apply-layout">
+  <form class="apply-form side-card" id="linkApplyForm" method="post" action="/links/apply">
+    <div class="side-head"><svg class="icon"><use href="#i-plus"></use></svg><span>填写站点信息</span></div>
+    <div class="form-row">
+      <label class="input-wrap"><span>站点名称 <em>*</em></span><input name="name" maxlength="40" placeholder="你的博客名" required></label>
+      <label class="input-wrap"><span>站点地址 <em>*</em></span><input name="url" maxlength="160" placeholder="https://example.com" required></label>
+    </div>
+    <div class="form-row">
+      <label class="input-wrap"><span>头像地址</span><input name="avatar" maxlength="200" placeholder="https://...（可选）"></label>
+      <label class="input-wrap"><span>联系邮箱</span><input name="email" type="email" maxlength="120" placeholder="便于联系（可选）"></label>
+    </div>
+    <label class="input-wrap"><span>站点描述</span><textarea name="description" rows="3" maxlength="160" placeholder="用一句话介绍你的站点"></textarea></label>
+    <div class="form-foot">
+      <p class="form-tip">提交后会进入人工审核。</p>
+      <button class="btn btn-primary" type="submit">提交申请</button>
+    </div>
+  </form>
+
+  <aside class="apply-aside">
+    <section class="side-card">
+      <div class="side-head"><svg class="icon"><use href="#i-shield"></use></svg><span>申请须知</span></div>
+      <ul class="rule-list">
+        <li>站点需能正常访问，内容以原创为主。</li>
+        <li>请先在贵站友情链接中加上本站。</li>
+        <li>本站信息如下，可直接复制。</li>
+      </ul>
+    </section>
+    <section class="side-card">
+      <div class="side-head"><svg class="icon"><use href="#i-globe"></use></svg><span>本站信息</span></div>
+      <div class="site-info-box">
+        <p><span>名称</span><strong>{{.Site.Name}}</strong></p>
+        <p><span>地址</span><code>{{.Site.URL}}</code></p>
+        <p><span>描述</span><strong>{{.Site.Description}}</strong></p>
+        <p><span>头像</span><code>{{.Site.Avatar}}</code></p>
+        <button class="btn btn-ghost copy-link" data-url="{{.Site.URL}}">复制本站地址</button>
+      </div>
+    </section>
+  </aside>
+</div>
+{{template "footer" .}}

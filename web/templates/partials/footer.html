@@ -1,0 +1,64 @@
+{{define "footer"}}
+  </main>
+
+  <footer class="footer">
+    <div class="copyright">© {{if .B "footer_since"}}{{.Site.Since}} - {{end}}{{now}} By {{.Site.Name}}</div>
+    {{if .Site.ICP}}<div class="icp"><a href="https://beian.miit.gov.cn" target="_blank" rel="noopener noreferrer">备案号：{{.Site.ICP}}</a></div>{{end}}
+    {{if .Site.MoeICP}}<div class="moe-icp"><a href="https://icp.gov.moe/?keyword={{.Site.MoeICP}}" target="_blank" rel="noopener noreferrer"><svg class="icon icon-xs"><use href="#i-shield"></use></svg> 萌ICP备 {{.Site.MoeICP}}号</a></div>{{end}}
+    {{if .Site.Police}}<div class="police">公安备案：{{.Site.Police}}</div>{{end}}
+    <div class="powered">Powered by <a href="https://go.dev" target="_blank" rel="noopener noreferrer">Go</a> · SQLite&nbsp;|&nbsp;Theme <a href="/about">Quvyn</a> <a class="footer-admin" href="/{{.AdminPath}}/" title="管理后台">管理</a></div>
+    <div class="footer-meta">
+      <span class="footer-quote" title="随机一言">__QV_FOOTER_QUOTE__</span>
+      <span class="footer-time">查询耗时 __QV_QUERY_TIME__</span>
+    </div>
+  </footer>
+
+  {{if .B "external_link_confirm"}}
+  <div class="link-modal" id="linkModal" aria-hidden="true">
+    <div class="link-modal-mask" data-close></div>
+    <div class="link-modal-card" role="dialog" aria-modal="true" aria-labelledby="linkModalTitle">
+      <h3 id="linkModalTitle">即将离开本站</h3>
+      <p>你即将访问外部网站 <strong class="link-modal-host" id="linkModalHost"></strong>，请注意账号与隐私安全。</p>
+      <p class="link-modal-url" id="linkModalUrl"></p>
+      <div class="link-modal-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-close>取消</button>
+        <a class="btn btn-primary btn-sm" id="linkModalGo" href="#" target="_blank" rel="noopener noreferrer">继续访问</a>
+      </div>
+    </div>
+  </div>
+  {{end}}
+
+  <div class="side-buttons">
+    {{if eq .Page "post"}}<button class="side-button" id="commentShortcut" aria-label="跳转评论" title="跳转评论"><svg class="icon"><use href="#i-message"></use></svg></button>{{end}}
+    {{if eq .Page "post"}}<button class="side-button" id="wideToggle" aria-label="宽屏阅读" title="宽屏阅读"><svg class="icon"><use href="#i-expand"></use></svg></button>{{end}}
+    <button class="side-button" id="themeToggle" aria-label="切换主题" title="切换深浅色">
+      <svg class="icon icon-sun"><use href="#i-sun"></use></svg>
+      <svg class="icon icon-moon"><use href="#i-moon"></use></svg>
+    </button>
+    {{if .B "back_to_top"}}<button class="side-button" id="backToTop" aria-label="回到顶部" title="回到顶部"><svg class="icon"><use href="#i-up"></use></svg></button>{{end}}
+  </div>
+  <div class="lightbox" id="lightbox" aria-hidden="true"><img alt=""><div class="lightbox-cap"></div></div>
+  <div class="toast" id="toast" role="status"></div>
+
+  {{if eq .Page "post"}}
+  <div class="share-modal" id="shareModal" aria-hidden="true">
+    <div class="share-card">
+      <button class="icon-btn share-close" id="shareClose" aria-label="关闭"><svg class="icon"><use href="#i-close"></use></svg></button>
+      <h3>分享这篇文章</h3>
+      <div class="share-qr" id="shareQr"></div>
+      <p class="share-tip">手机扫码阅读，或复制下方链接</p>
+      <div class="share-link"><input id="shareLinkInput" readonly value="{{.Canonical}}"><button id="copyShareLink">复制</button></div>
+      <div class="share-actions">
+        <a class="btn btn-ghost" href="/feed.xml"><svg class="icon"><use href="#i-rss"></use></svg> RSS</a>
+        <button class="btn btn-ghost" id="nativeShare"><svg class="icon"><use href="#i-share"></use></svg> 系统分享</button>
+      </div>
+    </div>
+  </div>
+  {{end}}
+  {{if eq .Page "post"}}<script src="{{asset "vendor/highlight/highlight.min.js"}}"></script>{{end}}
+  {{if eq .Page "post"}}<script src="{{asset "vendor/qrcode.min.js"}}"></script>{{end}}
+  <script src="{{asset "js/app.js"}}" defer></script>
+  {{if .S "stats_code"}}{{safeHTML (.S "stats_code")}}{{end}}
+</body>
+</html>
+{{end}}

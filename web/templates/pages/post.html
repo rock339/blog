@@ -1,0 +1,99 @@
+{{template "head" .}}
+<article class="post-page">
+  <div class="container">
+    <nav class="breadcrumb">
+      <a href="/">首页</a><svg class="icon icon-xs"><use href="#i-right"></use></svg>
+      <a href="/posts">文章</a>
+      {{if .Post.CategoryName}}<svg class="icon icon-xs"><use href="#i-right"></use></svg><a href="/category/{{.Post.CategorySlug}}">{{.Post.CategoryName}}</a>{{end}}
+    </nav>
+
+    <header class="post-header">
+      <div class="post-header-top">
+        {{if .Post.CategoryName}}<a class="post-cat" href="/category/{{.Post.CategorySlug}}"><svg class="icon icon-xs"><use href="#i-folder"></use></svg>{{.Post.CategoryName}}</a>{{end}}
+        {{if .Post.Featured}}<span class="post-cat is-featured"><svg class="icon icon-xs"><use href="#i-zap"></use></svg>精选</span>{{end}}
+      </div>
+      <h1 class="post-title">{{.Post.Title}}</h1>
+      <p class="post-excerpt">{{.Post.Excerpt}}</p>
+      <div class="post-meta">
+        <span class="post-author">
+          <img src="{{.Site.Avatar | default "/static/img/avatar.svg"}}" alt="{{.Site.Author}}">
+          <em>{{.Site.Author}}</em>
+        </span>
+        <span><svg class="icon icon-xs"><use href="#i-calendar"></use></svg>{{date .Post.CreatedAt "2006-01-02"}}</span>
+        {{if ne .Post.UpdatedAt .Post.CreatedAt}}<span><svg class="icon icon-xs"><use href="#i-refresh"></use></svg>更新于 {{date .Post.UpdatedAt "2006-01-02"}}</span>{{end}}
+        <span><svg class="icon icon-xs"><use href="#i-file"></use></svg>{{wordCount .Post.Content}} 字</span>
+        <span><svg class="icon icon-xs"><use href="#i-clock"></use></svg>{{.Post.ReadTime}} 分钟</span>
+        <span><svg class="icon icon-xs"><use href="#i-eye"></use></svg>{{.Post.Views}} 次浏览</span>
+        <a href="#comments"><svg class="icon icon-xs"><use href="#i-message"></use></svg>{{.CommentTotal}} 条评论</a>
+        <button class="post-share-btn" id="shareBtn"><svg class="icon icon-xs"><use href="#i-share"></use></svg>分享</button>
+      </div>
+      {{if .Post.Tags}}
+      <div class="post-tags">
+        {{range .Post.Tags}}<a class="chip chip-ghost" href="/tag/{{.}}"># {{.}}</a>{{end}}
+      </div>
+      {{end}}
+    </header>
+
+    {{if .Post.Cover}}
+    <figure class="post-cover reveal">
+      <img src="{{.Post.Cover}}" alt="{{.Post.Title}}">
+    </figure>
+    {{end}}
+
+    <div class="layout post-layout-{{.S "post_layout" | default "right"}}">
+      <div class="content-main">
+        <div class="prose reveal" id="postContent">{{.PostHTML}}</div>
+
+        {{if .S "post_outdated_days"}}
+        <div class="outdated-tip" id="outdatedTip" data-date="{{.Post.CreatedAt}}" data-days="{{.S "post_outdated_days"}}" hidden>
+          <svg class="icon"><use href="#i-bell"></use></svg>
+          <p>这篇文章写于 <strong id="outdatedDays"></strong> 天前，部分内容可能已经过时，请自行判断。</p>
+        </div>
+        {{end}}
+
+        <div class="copyright-card">
+          <div class="copyright-head"><svg class="icon"><use href="#i-shield"></use></svg> 版权声明</div>
+          <p>本文作者：<strong>{{.Site.Author}}</strong> · 发布于 <a href="{{.Canonical}}">{{date .Post.CreatedAt "2006-01-02"}}</a></p>
+          <p>版权协议：<strong>CC BY-NC-SA 4.0</strong>，转载请注明出处。</p>
+        </div>
+
+        <nav class="post-nav">
+          {{if .PrevPost}}
+          <a class="post-nav-item prev" href="/post/{{.PrevPost.ID}}">
+            <span><svg class="icon icon-xs"><use href="#i-left"></use></svg> 上一篇</span>
+            <strong>{{.PrevPost.Title}}</strong>
+          </a>
+          {{else}}<span class="post-nav-item is-empty"><span>已经是最早一篇</span></span>{{end}}
+          {{if .NextPost}}
+          <a class="post-nav-item next" href="/post/{{.NextPost.ID}}">
+            <span>下一篇 <svg class="icon icon-xs"><use href="#i-right"></use></svg></span>
+            <strong>{{.NextPost.Title}}</strong>
+          </a>
+          {{else}}<span class="post-nav-item is-empty"><span>已经是最新一篇</span></span>{{end}}
+        </nav>
+
+        {{if .LatestPosts}}
+        <section class="related-section">
+          <div class="section-head"><h2><svg class="icon"><use href="#i-sparkles"></use></svg> 相关文章</h2></div>
+          <div class="related-grid">
+            {{range .LatestPosts}}
+            <a class="related-card" href="/post/{{.ID}}">
+              <div class="related-cover">{{if .Cover}}<img src="{{.Cover}}" alt="" loading="lazy">{{else}}<span class="cover-placeholder"><svg class="icon"><use href="#i-book"></use></svg></span>{{end}}</div>
+              <div class="related-body">
+                <strong>{{.Title}}</strong>
+                <span>{{date .CreatedAt "2006-01-02"}} · {{.ReadTime}} 分钟</span>
+              </div>
+            </a>
+            {{end}}
+          </div>
+        </section>
+        {{end}}
+
+        {{template "comments" .}}
+      </div>
+      {{template "aside" .}}
+    </div>
+  </div>
+</article>
+{{if .JSONLD}}<script type="application/ld+json">{{.JSONLD}}</script>{{end}}
+{{template "footer" .}}

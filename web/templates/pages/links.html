@@ -1,0 +1,73 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-link"></use></svg> FRIENDS</div>
+    <h1>友链</h1>
+    <p>互联网很大，能互相看到是一件幸运的事。</p>
+    {{if .B "links_apply_enable"}}<a class="btn btn-primary" href="/links/apply"><svg class="icon"><use href="#i-plus"></use></svg> 申请友链</a>{{end}}
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <section class="side-card my-link-card">
+      <div class="side-head"><svg class="icon"><use href="#i-globe"></use></svg><span>本站信息</span></div>
+      <div class="my-link-body">
+        <img src="{{.Site.Avatar | default "/static/img/avatar.svg"}}" alt="{{.Site.Name}}">
+        <div class="my-link-info">
+          <strong>{{.Site.Name}}</strong>
+          <p>{{.Site.Description}}</p>
+          <code>{{.Site.URL}}</code>
+        </div>
+        <button class="btn btn-ghost copy-link" data-url="{{.Site.URL}}">复制地址</button>
+      </div>
+    </section>
+
+    <section class="side-card link-rules">
+      <div class="side-head"><svg class="icon"><use href="#i-shield"></use></svg><span>友链须知</span></div>
+      <ul class="rule-list">
+        <li>站点需启用 HTTPS，内容合法且以原创为主。</li>
+        <li>仅接受双向友链，请先添加本站链接。</li>
+        <li>提交申请后 T+7 内完成审核，繁忙时可能顺延。</li>
+        <li>长期无法访问或移除本站链接会解除契约，并记录在下方。</li>
+      </ul>
+      {{if .B "links_apply_enable"}}<a class="btn btn-primary" href="/links/apply">申请友链</a>{{end}}
+    </section>
+
+    <div class="section-head"><h2><svg class="icon"><use href="#i-link"></use></svg> 朋友们 <em>{{len .Links}}</em></h2></div>
+    <div class="link-grid">
+      {{range .Links}}
+      <a class="link-card reveal" href="{{.URL}}" target="_blank" rel="noopener" title="{{.Name}}">
+        <img class="link-avatar" src="{{if .Avatar}}{{.Avatar}}{{else}}{{avatar "" .Email}}{{end}}" alt="{{.Name}}" loading="lazy">
+        <div class="link-body">
+          <strong>{{.Name}}</strong>
+          <p>{{if .Description}}{{.Description}}{{else}}一个有趣的站点{{end}}</p>
+          <span>{{.URL}}</span>
+        </div>
+        <svg class="icon icon-xs link-arrow"><use href="#i-external"></use></svg>
+      </a>
+      {{end}}
+      {{if not .Links}}<div class="empty-state"><svg class="icon"><use href="#i-link"></use></svg><h3>还没有友链</h3></div>{{end}}
+    </div>
+
+    {{if .Removals}}
+    <section class="link-removals">
+      <div class="section-head"><h2><svg class="icon"><use href="#i-trash"></use></svg> 已解除契约 <em>{{len .Removals}}</em></h2></div>
+      <p class="removal-tip">以下站点因长期无法访问或移除本站链接而解除友链，保留原站或互联网档案馆快照便于回溯。</p>
+      <div class="removal-table">
+        <div class="removal-row removal-head"><span>网站</span><span>解除时间</span><span>理由</span><span>链接</span></div>
+        {{range .Removals}}
+        <div class="removal-row">
+          <span><strong>{{.Name}}</strong><em>{{.URL}}</em></span>
+          <span>{{date .RemovedAt "2006-01-02"}}</span>
+          <span>{{if .Reason}}{{.Reason}}{{else}}已解除{{end}}</span>
+          {{if .ArchiveURL}}<a href="{{.ArchiveURL}}" target="_blank" rel="noopener nofollow">快照</a>{{else}}<a href="{{.URL}}" target="_blank" rel="noopener nofollow">原站</a>{{end}}
+        </div>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
+
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

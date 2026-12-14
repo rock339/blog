@@ -1,0 +1,19 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-tag"></use></svg> TAG</div>
+    <h1># {{.Tag}}</h1>
+    <p>共 {{.Pagination.Total}} 篇相关文章</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <ul class="post-list">
+      {{range .Posts}}{{template "post_card" (dict "Post" . "Large" false)}}{{end}}
+      {{if not .Posts}}<li class="empty-state"><svg class="icon"><use href="#i-file"></use></svg><h3>没有这个标签的文章</h3></li>{{end}}
+    </ul>
+    {{template "pagination" .Pagination}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

@@ -1,0 +1,34 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-code"></use></svg> PROJECTS</div>
+    <h1>项目</h1>
+    <p>做过的东西、正在做的事，以及一些没有做完的实验。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <div class="project-grid{{if eq (.S "project_layout") "list"}} project-grid-list{{end}}">
+      {{range .Projects}}
+      <a class="project-card reveal" href="/projects/{{.ID}}">
+        <div class="project-head">
+          <div class="project-icon"><svg class="icon"><use href="#i-code"></use></svg></div>
+          <div class="project-title">
+            <strong>{{.Name}}</strong>
+            {{if .Language}}<span class="lang-dot" data-lang="{{.Language}}">{{.Language}}</span>{{end}}
+          </div>
+          {{if .Stars}}<span class="project-stars"><svg class="icon icon-xs"><use href="#i-sparkles"></use></svg>{{.Stars}}</span>{{end}}
+        </div>
+        <p>{{if .Description}}{{.Description}}{{else}}还没有项目描述{{end}}</p>
+        <div class="project-foot">
+          <div class="project-topics">{{range $i, $t := .Topics}}{{if lt $i 3}}<span>#{{$t}}</span>{{end}}{{end}}</div>
+          <span class="project-more">查看详情 <svg class="icon icon-xs"><use href="#i-right"></use></svg></span>
+        </div>
+      </a>
+      {{end}}
+      {{if not .Projects}}<div class="empty-state"><svg class="icon"><use href="#i-code"></use></svg><h3>还没有项目</h3><p>去后台添加，或配置 GitHub 自动同步。</p></div>{{end}}
+    </div>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

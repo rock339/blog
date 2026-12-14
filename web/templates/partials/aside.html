@@ -1,0 +1,80 @@
+{{define "aside"}}
+<aside class="sidebar">
+  {{if eq .Page "post"}}
+    <section class="side-card toc-card is-sticky">
+      <h1 class="title"><svg class="icon"><use href="#i-layers"></use></svg><span class="name">目录</span></h1>
+      <nav class="toc-nav" id="tocNav">
+        {{if .TOC}}
+          {{range .TOC}}<a class="toc-link level-{{.Level}}" href="#{{.ID}}" data-target="{{.ID}}">{{.Text}}</a>{{end}}
+        {{else}}
+          <p class="muted small">这篇文章没有小标题</p>
+        {{end}}
+      </nav>
+    </section>
+  {{end}}
+
+  {{if ne .Page "post"}}
+  <section class="side-card aside-user">
+    <img class="avatar" src="{{.Site.Avatar | default "/static/img/avatar.svg"}}" alt="{{.Site.Author}}" loading="lazy">
+    <h1 class="name">{{.Site.Author}}</h1>
+    <div class="desc">{{.Site.Bio}}</div>
+    <div class="data w-100">
+      <a class="item" href="/archives" title="文章"><div class="headline">文章</div><div class="num">{{.Stats.Posts}}</div></a>
+      <a class="item" href="/categories" title="分类"><div class="headline">分类</div><div class="num">{{.Stats.Categories}}</div></a>
+      <a class="item" href="/tags" title="标签"><div class="headline">标签</div><div class="num">{{.Stats.Tags}}</div></a>
+    </div>
+    <div class="social">
+      {{range .Socials}}<a class="link" href="{{.URL}}" target="_blank" rel="noopener" title="{{.Label}}"><svg class="icon"><use href="#i-{{.Icon}}"></use></svg></a>{{end}}
+      <a class="link" href="/about" title="关于"><svg class="icon"><use href="#i-user"></use></svg></a>
+    </div>
+  </section>
+
+  <section class="side-card aside-notice">
+    <h1 class="title"><svg class="icon"><use href="#i-bullhorn"></use></svg><span class="name">公告</span></h1>
+    <div class="content">{{.S "aside_notice_text"}}</div>
+  </section>
+
+  <section class="side-card aside-category">
+    <h1 class="title"><svg class="icon"><use href="#i-layers"></use></svg><span class="name">分类</span></h1>
+    <div class="content">
+      {{range $i, $c := .Categories}}{{if lt $i 5}}
+      <a class="link" href="/category/{{$c.Slug}}"><span class="name">{{$c.Name}}</span><span class="num">{{$c.Count}}</span></a>
+      {{end}}{{end}}
+      {{if not .Categories}}<p class="muted small">还没有分类</p>{{end}}
+    </div>
+  </section>
+
+  <section class="side-card aside-tags">
+    <h1 class="title"><svg class="icon"><use href="#i-tag"></use></svg><span class="name">标签</span></h1>
+    <div class="content">
+      {{range $i, $t := .Tags}}{{if and (lt $i 25) (gt $t.Count 0)}}<a class="link" href="/tag/{{$t.Name}}"><span class="name">{{$t.Name}}</span><span class="num">（{{$t.Count}}）</span></a>{{end}}{{end}}
+      {{if not .Tags}}<p class="muted small">还没有标签</p>{{end}}
+    </div>
+  </section>
+
+  <section class="side-card aside-webInfo">
+    <h1 class="title"><svg class="icon"><use href="#i-activity"></use></svg><span class="name">网站资讯</span></h1>
+    <div class="content">
+      <div class="item"><span>文章数目：</span><span>{{.Stats.Posts}} 篇</span></div>
+      <div class="item"><span>运行时间：</span><span class="run-days" data-date="{{.Site.Birthday}}">{{.Site.RunDays}} 天</span></div>
+      <div class="item"><span>总访问量：</span><span>{{.Stats.Views}} 次</span></div>
+    </div>
+  </section>
+
+  {{if .Comments}}
+  <section class="side-card aside-comments">
+    <h1 class="title"><svg class="icon"><use href="#i-message"></use></svg><span class="name">最新评论</span></h1>
+    <div class="content side-comments">
+      {{range .Comments}}
+      <a class="side-comment" href="{{if .PostID}}/post/{{.PostID}}#comment-{{.ID}}{{else}}/moments#comment-{{.ID}}{{end}}">
+        <strong>{{.Author}}{{if .IsOwner}} <span class="mini-badge">站长</span>{{end}}{{if .IsAI}} <span class="mini-badge is-ai">AI</span>{{end}}</strong>
+        <p>{{trunc .Content 42}}</p>
+        <time>{{relTime .CreatedAt}}</time>
+      </a>
+      {{end}}
+    </div>
+  </section>
+  {{end}}
+  {{end}}
+</aside>
+{{end}}

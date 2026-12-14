@@ -1,0 +1,170 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="zh-CN" data-theme="{{.S "theme_mode"}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{.Title}}</title>
+  <meta name="description" content="{{.Description}}">
+  {{if .Keywords}}<meta name="keywords" content="{{.Keywords}}">{{end}}
+  <meta name="author" content="{{.Site.Author}}">
+  <meta name="theme-color" content="{{.Site.Accent}}">
+  {{if .Canonical}}<link rel="canonical" href="{{.Canonical}}">{{end}}
+  <meta property="og:type" content="{{if eq .Page "post"}}article{{else}}website{{end}}">
+  <meta property="og:title" content="{{.Title}}">
+  <meta property="og:description" content="{{.Description}}">
+  {{if .OGImage}}<meta property="og:image" content="{{.OGImage}}">{{end}}
+  <meta property="og:site_name" content="{{.Site.Name}}">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/rss+xml" title="{{.Site.Name}}" href="/feed.xml">
+  <link rel="alternate" type="application/atom+xml" title="{{.Site.Name}} · Atom" href="/atom.xml">
+  {{range lines (.S "theme_preconnect")}}<link rel="preconnect" href="{{.}}" crossorigin>{{end}}
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="{{asset "css/app.css"}}">
+  {{if eq .Page "post"}}<link rel="stylesheet" href="{{asset "vendor/highlight/styles/atom-one-dark.min.css"}}">{{end}}
+  <style>{{safeCSS (printf ":root{--ds-color-brand:%s;%s%s%s}" .Site.Accent (ternaryCSS "--ds-font-sans" (.S "theme_font")) (ternaryNum "--ds-radius-2" (.S "theme_radius")) (ternaryNum "--ds-content-max" (.S "theme_content_width")))}}</style>
+  {{if .S "theme_custom_css"}}<style>{{.S "theme_custom_css"}}</style>{{end}}
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('qv-theme') || '{{.S "theme_mode"}}';
+        var dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body class="page-{{.Page}}{{if .B "page_transition"}} has-transition{{end}}" data-page="{{.Page}}" data-lightbox="1">
+  {{if .B "loading_enable"}}
+  <div class="page-loader" id="pageLoader" aria-hidden="true"><span class="loader-ring"></span></div>
+  <script>
+    (function () {
+      var box = document.getElementById('pageLoader');
+      if (!box) return;
+      var start = Date.now();
+      function hide() {
+        var wait = Math.max(0, 500 - (Date.now() - start));
+        setTimeout(function () {
+          box.classList.add('is-done');
+          setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 420);
+        }, wait);
+      }
+      if (document.readyState === 'complete') hide();
+      else window.addEventListener('load', hide);
+      setTimeout(hide, 4000);
+    })();
+  </script>
+  {{end}}
+  {{template "icons" .}}
+  <div class="reading-progress" id="readingProgress"></div>
+
+  <header class="navbar{{if .B "theme_glass"}} is-glass{{end}}" id="navbar">
+    <div class="nav-inner">
+      <a class="brand" href="/" aria-label="{{.Site.Name}}">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="8" fill="currentColor"/><path d="M14 27V13h7.5a5 5 0 0 1 0 10h-3l6 5" fill="none" style="stroke:var(--ds-color-on-accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" transform="translate(-1 0)"/></svg>
+        </span>
+        <span class="brand-text">
+          <strong>{{.Site.Name}}</strong>
+          {{if .Site.Subtitle}}<small>{{.Site.Subtitle}}</small>{{end}}
+        </span>
+      </a>
+
+      <div class="nav-actions">
+        <button class="nav-action nav-search" id="searchToggle" aria-label="搜索" title="搜索 (Ctrl K)">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg><span>搜索</span>
+        </button>
+        <button class="icon-btn only-mobile" id="drawerToggle" aria-label="菜单">
+          <svg class="icon"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+
+      <nav class="nav-menu" aria-label="主导航">
+        {{range .Nav}}
+          {{if .Children}}
+          <div class="nav-item has-dropdown{{if .Active}} active{{end}}">
+            <a class="nav-link" href="javascript:void(0)" role="button" aria-haspopup="true" aria-expanded="false">
+              <span>{{.Label}}</span>
+              <svg class="icon chev" aria-hidden="true"><use href="#i-down"></use></svg>
+            </a>
+            <div class="nav-dropdown" role="menu">
+              {{range .Children}}
+              <a class="nav-dropdown-link{{if .Active}} active{{end}}" role="menuitem" href="{{.URL}}" {{if .NewTab}}target="_blank" rel="noopener"{{end}}>
+                {{if .Icon}}<svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"></use></svg>{{end}}
+                <span>{{.Label}}</span>
+              </a>
+              {{end}}
+            </div>
+          </div>
+          {{else}}
+          <a class="nav-item{{if .Active}} active{{end}}" href="{{.URL}}" {{if .NewTab}}target="_blank" rel="noopener"{{end}}>
+            <span>{{.Label}}</span>
+          </a>
+          {{end}}
+        {{end}}
+      </nav>
+    </div>
+  </header>
+
+  <div class="drawer-mask" id="drawerMask"></div>
+  <aside class="mobile-drawer" id="mobileDrawer" aria-hidden="true">
+    <div class="drawer-head">
+      <span class="brand-text"><strong>{{.Site.Name}}</strong><small>{{.Site.Subtitle}}</small></span>
+      <button class="icon-btn" id="drawerClose" aria-label="关闭"><svg class="icon"><use href="#i-close"></use></svg></button>
+    </div>
+    <div class="drawer-scroll side-bar">
+      <img class="side-avatar" src="{{.Site.Avatar | default "/static/img/avatar.svg"}}" alt="{{.Site.Author}}" loading="lazy">
+      <div class="site-data">
+        <a class="item" href="/archives" title="文章"><h2 class="title">文章</h2><span class="num">{{.Stats.Posts}}</span></a>
+        <a class="item" href="/categories" title="分类"><h2 class="title">分类</h2><span class="num">{{.Stats.Categories}}</span></a>
+        <a class="item" href="/tags" title="标签"><h2 class="title">标签</h2><span class="num">{{.Stats.Tags}}</span></a>
+      </div>
+      <hr>
+      <menu class="bar">
+        {{range .Nav}}
+          {{if .Children}}
+          <li class="bar-item child{{if .Active}} is-active{{end}}">
+            <a class="link" href="javascript:void(0)" role="button" aria-expanded="false">
+              {{if .Icon}}<svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"></use></svg>{{end}}
+              <span class="name">{{.Label}}</span>
+              <svg class="icon chev" aria-hidden="true"><use href="#i-right"></use></svg>
+            </a>
+            <ul class="bar-children">
+              {{range .Children}}
+              <li class="bar-children--item">
+                <a class="bar-children--link{{if .Active}} active{{end}}" href="{{.URL}}" {{if .NewTab}}target="_blank" rel="noopener"{{end}}>{{.Label}}</a>
+              </li>
+              {{end}}
+            </ul>
+          </li>
+          {{else}}
+          <li class="bar-item">
+            <a class="link{{if .Active}} active{{end}}" href="{{.URL}}" {{if .NewTab}}target="_blank" rel="noopener"{{end}}>
+              {{if .Icon}}<svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"></use></svg>{{end}}
+              <span class="name">{{.Label}}</span>
+            </a>
+          </li>
+          {{end}}
+        {{end}}
+      </menu>
+      <div class="drawer-social">
+        {{range .Socials}}<a class="icon-btn" href="{{.URL}}" target="_blank" rel="noopener" aria-label="{{.Label}}"><svg class="icon"><use href="#i-{{.Icon}}"></use></svg></a>{{end}}
+        <a class="icon-btn" href="/{{.AdminPath}}/" aria-label="后台"><svg class="icon"><use href="#i-settings"></use></svg></a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="search-overlay" id="searchOverlay" aria-hidden="true">
+    <div class="search-panel">
+      <div class="search-bar">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="searchInput" type="search" placeholder="搜索文章、标签、分类…" aria-label="站内搜索" autocomplete="off" spellcheck="false">
+        <button class="icon-btn" id="searchClose" aria-label="关闭"><svg class="icon"><use href="#i-close"></use></svg></button>
+      </div>
+      <div class="search-results" id="searchResults" role="status" aria-live="polite">
+        <div class="search-hint">输入关键词开始搜索，按 <kbd>Esc</kbd> 关闭</div>
+      </div>
+    </div>
+  </div>
+
+  <main class="page-shell">
+{{end}}

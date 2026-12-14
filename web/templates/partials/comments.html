@@ -1,0 +1,120 @@
+{{define "comment_item"}}
+{{$c := .C}}
+{{$d := .D}}
+<article class="comment{{if $c.IsOwner}} is-owner{{end}}{{if $c.IsAI}} is-ai{{end}}{{if $c.Private}} is-private{{end}}" id="comment-{{$c.ID}}">
+  <div class="comment-avatar">
+    {{if $c.IsOwner}}
+      <img src="{{$d.Site.Avatar | default "/static/img/avatar.svg"}}" alt="{{$c.Author}}" loading="lazy">
+    {{else if $c.IsAI}}
+      <img src="{{$d.S "ai_avatar" | default "/static/img/ai.svg"}}" alt="AI" loading="lazy">
+    {{else}}
+      <img src="{{avatar "" $c.Email}}" alt="{{$c.Author}}" loading="lazy">
+    {{end}}
+  </div>
+  <div class="comment-main">
+    <div class="comment-head">
+      <strong class="comment-author">{{$c.Author}}</strong>
+      {{if $c.IsOwner}}<span class="mini-badge is-owner">站长</span>{{end}}
+      {{if $c.IsAI}}<span class="mini-badge is-ai">AI 助手</span>{{end}}
+      {{if $c.IsPicked}}<span class="mini-badge is-picked">精选</span>{{end}}
+      {{if $c.Private}}<span class="mini-badge is-private">私密</span>{{end}}
+      {{if $c.ReplyTo}}<span class="comment-reply-to">回复 <em>@{{$c.ReplyTo}}</em></span>{{end}}
+      <time>{{relTime $c.CreatedAt}}</time>
+    </div>
+    <div class="comment-text">{{commentHTML $c.Content}}</div>
+    <div class="comment-meta">
+      {{if $d.B "comment_ip_location"}}{{$c.IPLocation}}{{end}}
+      {{if $c.UALabel}}<span class="dot">·</span>{{$c.UALabel}}{{end}}
+    </div>
+    <div class="comment-actions">
+      <button class="comment-action reply-btn" data-id="{{$c.ID}}" data-author="{{$c.Author}}" data-avatar="{{if $c.IsOwner}}{{$d.Site.Avatar}}{{else}}{{avatar "" $c.Email}}{{end}}">
+        <svg class="icon icon-xs"><use href="#i-message"></use></svg><span>回复</span>
+      </button>
+      <a class="comment-action" href="#comment-{{$c.ID}}" title="锚点">#{{$c.ID}}</a>
+    </div>
+    {{if $c.Children}}
+    <div class="comment-children">
+      {{range $c.Children}}{{template "comment_item" (dict "C" . "D" $d)}}{{end}}
+    </div>
+    {{end}}
+  </div>
+</article>
+{{end}}
+
+{{define "comments"}}
+<section class="comments-section display-inline" id="comments" data-display="inline" data-fab-shape="capsule" data-post-id="{{if .Post}}{{.Post.ID}}{{end}}" data-moment-id="{{if .Moment}}{{.Moment.ID}}{{end}}">
+  <div class="section-head">
+    <h2><svg class="icon"><use href="#i-message"></use></svg> 评论 <em>{{.CommentTotal}}</em></h2>
+    {{if gt .CommentPages 1}}
+    <div class="comment-pager">
+      {{if gt .CommentPage 1}}<a href="?page={{sub .CommentPage 1}}#comments">上一页</a>{{end}}
+      <span>{{.CommentPage}} / {{.CommentPages}}</span>
+      {{if lt .CommentPage .CommentPages}}<a href="?page={{add .CommentPage 1}}#comments">下一页</a>{{end}}
+    </div>
+    {{end}}
+  </div>
+
+  {{if and .Post (not .Post.AllowComment)}}
+    <div class="comments-closed"><svg class="icon"><use href="#i-lock"></use></svg> 这篇文章的评论已关闭</div>
+  {{else if not (.B "comments_enabled")}}
+    <div class="comments-closed"><svg class="icon"><use href="#i-lock"></use></svg> 评论功能暂时关闭</div>
+  {{else}}
+    <div class="comment-list" id="commentList">
+      {{if .Comments}}
+        {{range .Comments}}{{template "comment_item" (dict "C" . "D" $)}}{{end}}
+      {{else}}
+        <div class="empty-comments">
+          <svg class="icon"><use href="#i-coffee"></use></svg>
+          <p>还没有评论，来坐第一排。</p>
+        </div>
+      {{end}}
+    </div>
+
+    <form class="comment-form" id="commentForm" autocomplete="off">
+      <div class="reply-bar" id="replyBar" hidden>
+        <span>正在回复 <strong id="replyTarget"></strong></span>
+        <button type="button" id="cancelReply">取消</button>
+      </div>
+      <input type="hidden" name="parent_id" id="parentId" value="0">
+      <input type="hidden" name="post_id" value="{{if .Post}}{{.Post.ID}}{{end}}">
+      <input type="hidden" name="moment_id" value="{{if .Moment}}{{.Moment.ID}}{{end}}">
+      <div class="form-row">
+        <label class="input-wrap"><span>昵称 <em>*</em></span><input name="author" maxlength="32" placeholder="怎么称呼你" required></label>
+        <label class="input-wrap"><span>邮箱</span><input name="email" type="email" maxlength="120" placeholder="用于显示头像，不会公开"></label>
+        <label class="input-wrap"><span>网站</span><input name="website" maxlength="160" placeholder="https://（可选）"></label>
+      </div>
+      <div class="textarea-wrap">
+        <textarea name="content" id="commentContent" rows="5" maxlength="{{.I "comment_max_length" 2000}}" placeholder="说点什么…支持 Markdown 与图片" required></textarea>
+        <div class="textarea-tools">
+          <div class="left">
+            {{if .B "comment_image_upload"}}
+            <button type="button" class="tool-btn" id="commentImageBtn" title="上传图片"><svg class="icon"><use href="#i-image"></use></svg><span>图片</span></button>
+            <input type="file" id="commentImageInput" accept="image/*" hidden>
+            {{end}}
+          </div>
+          <span class="char-count"><em id="charCount">0</em> / {{.I "comment_max_length" 2000}}</span>
+        </div>
+        <div class="comment-preview" id="commentPreview" hidden></div>
+      </div>
+      {{if .B "comment_captcha"}}
+      <div class="captcha-row">
+        <label class="input-wrap"><span>验证码 <em>*</em></span><input name="captcha_answer" maxlength="4" placeholder="计算结果" required></label>
+        <img class="captcha-img" id="captchaImage" alt="验证码图片" title="点击刷新" role="button" tabindex="0" aria-label="刷新验证码">
+        <input type="hidden" name="captcha_nonce" id="captchaNonce">
+      </div>
+      {{end}}
+      <input type="text" name="website_confirm" class="hp-field" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <div class="form-foot">
+        <div class="form-checks">
+          {{if .B "comment_private"}}<label><input type="checkbox" name="private"> 私密评论</label>{{end}}
+          <label><input type="checkbox" name="notify" checked> 有人回复时通知我</label>
+        </div>
+        <button class="btn btn-primary" type="submit" id="commentSubmit">
+          <svg class="icon"><use href="#i-message"></use></svg><span>发表评论</span>
+        </button>
+      </div>
+      <p class="form-tip"><svg class="icon icon-xs"><use href="#i-shield"></use></svg> 邮箱仅用于头像与回复通知，不会公开显示。</p>
+    </form>
+  {{end}}
+</section>
+{{end}}

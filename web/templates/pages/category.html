@@ -1,0 +1,19 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-folder"></use></svg> CATEGORY</div>
+    <h1>{{.Category.Name}}</h1>
+    <p>{{if .Category.Description}}{{.Category.Description}}{{else}}共 {{.Pagination.Total}} 篇文章{{end}}</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <ul class="post-list">
+      {{range .Posts}}{{template "post_card" (dict "Post" . "Large" false)}}{{end}}
+      {{if not .Posts}}<li class="empty-state"><svg class="icon"><use href="#i-file"></use></svg><h3>这个分类还没有文章</h3></li>{{end}}
+    </ul>
+    {{template "pagination" .Pagination}}
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

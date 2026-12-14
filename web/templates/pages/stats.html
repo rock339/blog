@@ -1,0 +1,45 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-activity"></use></svg> STATS</div>
+    <h1>站点统计</h1>
+    <p>关于这个站点的一些数字。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <div class="site-stats">
+      <div class="site-stat"><span>文章</span><strong>{{.Stats.Posts}}</strong><em>篇</em></div>
+      <div class="site-stat"><span>分类</span><strong>{{.Stats.Categories}}</strong><em>个</em></div>
+      <div class="site-stat"><span>标签</span><strong>{{.Stats.Tags}}</strong><em>个</em></div>
+      <div class="site-stat"><span>评论</span><strong>{{.Stats.Comments}}</strong><em>条</em></div>
+      <div class="site-stat"><span>浏览量</span><strong>{{.Stats.Views}}</strong><em>次</em></div>
+      <div class="site-stat"><span>总字数</span><strong>{{.Stats.Words}}</strong><em>字</em></div>
+      <div class="site-stat"><span>友链</span><strong>{{.Stats.Links}}</strong><em>个</em></div>
+      <div class="site-stat"><span>项目</span><strong>{{.Stats.Projects}}</strong><em>个</em></div>
+      <div class="site-stat"><span>瞬间</span><strong>{{.Stats.Moments}}</strong><em>条</em></div>
+      <div class="site-stat"><span>运行</span><strong>{{.Site.RunDays}}</strong><em>天</em></div>
+    </div>
+
+    <div class="site-stats-columns">
+      <section class="side-card">
+        <div class="side-head"><svg class="icon"><use href="#i-folder"></use></svg><span>分类分布</span></div>
+        <div class="stats-rank">
+          {{range $i, $c := .Categories}}{{if lt $i 8}}
+          <a class="stats-rank-item" href="/category/{{$c.Slug}}"><span>{{$c.Name}}</span><em>{{$c.Count}}</em></a>
+          {{end}}{{end}}
+          {{if not .Categories}}<p class="muted small">还没有分类</p>{{end}}
+        </div>
+      </section>
+      <section class="side-card">
+        <div class="side-head"><svg class="icon"><use href="#i-tag"></use></svg><span>热门标签</span></div>
+        <div class="stats-tags">
+          {{range $i, $t := .Tags}}{{if and (lt $i 24) (gt $t.Count 0)}}<a class="chip chip-ghost" href="/tag/{{$t.Name}}"># {{$t.Name}} <em>{{$t.Count}}</em></a>{{end}}{{end}}
+          {{if not .Tags}}<p class="muted small">还没有标签</p>{{end}}
+        </div>
+      </section>
+    </div>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}

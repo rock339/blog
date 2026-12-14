@@ -1,0 +1,22 @@
+{{template "head" .}}
+<div class="page-hero">
+  <div class="container">
+    <div class="eyebrow"><svg class="icon icon-xs"><use href="#i-tag"></use></svg> TAGS</div>
+    <h1>标签</h1>
+    <p>共 {{len .Tags}} 个标签，像星星一样散落。</p>
+  </div>
+</div>
+<div class="container layout">
+  <div class="content-main">
+    <div class="tag-wall">
+      {{range .Tags}}
+      <a class="tag-wall-item" href="/tag/{{.Name}}" style="--size:{{.Count}}">
+        <span># {{.Name}}</span><em>{{.Count}}</em>
+      </a>
+      {{end}}
+      {{if not .Tags}}<div class="empty-state"><svg class="icon"><use href="#i-tag"></use></svg><h3>还没有标签</h3></div>{{end}}
+    </div>
+  </div>
+  {{template "aside" .}}
+</div>
+{{template "footer" .}}
