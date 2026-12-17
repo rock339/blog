@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/quvyn/blog/internal/markdown"
 	"github.com/quvyn/blog/internal/notify"
@@ -27,7 +28,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		per = d.I("posts_per_page", 12)
 	}
 	page := pageParam(r)
-	posts, total, err := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per})
+	posts, total, err := s.db(r).PostsBrief(store.PostQuery{Page: page, PerPage: per})
 	if err != nil {
 		s.renderPage(w, r, "500.html", d, cacheNone, http.StatusInternalServerError)
 		return
@@ -62,7 +63,7 @@ func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
 		Year:     strParam(r, "year"),
 		Category: strParam(r, "category"),
 	}
-	posts, total, _ := s.DB.PostsBrief(q)
+	posts, total, _ := s.db(r).PostsBrief(q)
 	d.Posts = posts
 	s.applyDefaultCover(d.Posts)
 	d.Query = q.Search
@@ -85,7 +86,7 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 	var postID int64
 	if id, convErr := strconv.ParseInt(key, 10, 64); convErr == nil {
 		postID = id
-	} else if id, err := s.DB.PostIDBySlug(key); err == nil {
+	} else if id, err := s.db(r).PostIDBySlug(key); err == nil {
 		postID = id
 	}
 	if postID > 0 && s.serveCachedPage(w, r, cachePost) {
@@ -95,9 +96,9 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 	var p *store.Post
 	var err error
 	if postID > 0 {
-		p, err = s.DB.PublicPostByID(postID)
+		p, err = s.db(r).PublicPostByID(postID)
 	} else {
-		p, err = s.DB.PostBySlug(key)
+		p, err = s.db(r).PostBySlug(key)
 	}
 	if err != nil || p == nil {
 		s.page404(w, r, "文章不存在")
@@ -136,7 +137,7 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 		cover = res.FirstImg
 	}
 	if cover == "" {
-		cover = s.DB.Setting("post_default_cover")
+		cover = s.db(r).Setting("post_default_cover")
 	}
 	if cover == "" {
 		cover = d.Site.Avatar
@@ -144,7 +145,7 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 	d.OGImage = util.AbsURL(d.Site.URL, cover)
 	d.LatestPosts = []store.Post{}
 
-	roots, total := s.DB.CommentsForPost(p.ID)
+	roots, total := s.db(r).CommentsForPost(p.ID)
 	per := d.I("comments_per_page", 20)
 	page := pageParam(r)
 	d.CommentTotal = total
@@ -165,10 +166,10 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Comments = roots[start:end]
 	d.CommentPage = page
-	prev, next := s.DB.AdjacentPosts(p)
+	prev, next := s.db(r).AdjacentPosts(p)
 	d.PrevPost = prev
 	d.NextPost = next
-	d.LatestPosts = s.DB.RelatedPosts(p, 4)
+	d.LatestPosts = s.db(r).RelatedPosts(p, 4)
 	s.applyDefaultCover(d.LatestPosts)
 	s.renderPage(w, r, "post.html", d, cachePost, http.StatusOK)
 }
@@ -191,14 +192,14 @@ func (s *Server) categoryPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slug := r.PathValue("slug")
-	cat, err := s.DB.CategoryBySlug(slug)
+	cat, err := s.db(r).CategoryBySlug(slug)
 	if err != nil {
 		s.page404(w, r, "分类不存在")
 		return
 	}
 	page := pageParam(r)
 	per := s.settingIntValue("posts_per_page", 12)
-	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Category: slug})
+	posts, total, _ := s.db(r).PostsBrief(store.PostQuery{Page: page, PerPage: per, Category: slug})
 	d := s.baseData(r, "category")
 	d.Category = cat
 	d.Posts = posts
@@ -230,7 +231,7 @@ func (s *Server) tagPage(w http.ResponseWriter, r *http.Request) {
 	tag := r.PathValue("tag")
 	page := pageParam(r)
 	per := s.settingIntValue("posts_per_page", 12)
-	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Tag: tag})
+	posts, total, _ := s.db(r).PostsBrief(store.PostQuery{Page: page, PerPage: per, Tag: tag})
 	d := s.baseData(r, "tag")
 	d.Tag = tag
 	d.Posts = posts
@@ -250,7 +251,7 @@ func (s *Server) archivesPage(w http.ResponseWriter, r *http.Request) {
 	year := strParam(r, "year")
 	page := pageParam(r)
 	per := 500
-	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Year: year})
+	posts, total, _ := s.db(r).PostsBrief(store.PostQuery{Page: page, PerPage: per, Year: year})
 	groups := []ArchiveGroup{}
 	index := map[string]int{}
 	for _, p := range posts {
@@ -286,7 +287,7 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 	posts := []store.Post{}
 	total := 0
 	if q != "" {
-		posts, total, _ = s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Search: q})
+		posts, total, _ = s.db(r).PostsBrief(store.PostQuery{Page: page, PerPage: per, Search: q})
 		s.applyDefaultCover(posts)
 	}
 	d := s.baseData(r, "search")
@@ -308,7 +309,7 @@ func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := s.baseData(r, "projects")
-	d.Projects = s.DB.Projects()
+	d.Projects = s.db(r).Projects()
 	d.Title = "项目 - " + d.Site.Name
 	d.Description = "开源项目与作品"
 	d.Canonical = d.Site.URL + "/projects"
@@ -321,7 +322,7 @@ func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := pathID(r)
-	p, err := s.DB.ProjectByID(id)
+	p, err := s.db(r).ProjectByID(id)
 	if err != nil {
 		s.page404(w, r, "项目不存在")
 		return
@@ -345,8 +346,8 @@ func (s *Server) linksPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := s.baseData(r, "links")
-	d.Links = s.DB.Links("approved")
-	d.Removals = s.DB.LinkRemovals()
+	d.Links = s.db(r).Links("approved")
+	d.Removals = s.db(r).LinkRemovals()
 	d.Title = "友链 - " + d.Site.Name
 	d.Description = "友情链接"
 	d.Canonical = d.Site.URL + "/links"
@@ -366,26 +367,66 @@ func (s *Server) privacyPage(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, r, "privacy.html", d, cacheList, http.StatusOK)
 }
 
-// unsubscribePage 邮件退订：校验签名后关闭该条评论的回复通知。
+// unsubscribePage 邮件退订：GET 只展示确认页，不修改状态，避免邮件客户端预取误触发。
 func (s *Server) unsubscribePage(w http.ResponseWriter, r *http.Request) {
-	d := s.baseData(r, "")
-	d.Title = "邮件退订 - " + d.Site.Name
-	d.Description = "关闭评论回复邮件提醒"
-	d.Canonical = d.Site.URL + "/unsubscribe"
 	id := int64(intParam(r, "id", 0))
 	token := strParam(r, "token")
-	secret := s.DB.Setting("unsub_secret")
-	if secret != "" && id > 0 && subtle.ConstantTimeCompare([]byte(token), []byte(notify.SignUnsub(secret, id))) == 1 {
-		if err := s.DB.SetCommentNotify(id, false); err == nil {
-			d.UnsubOK = true
-			d.UnsubMsg = "已退订，这条评论之后的新回复不再发邮件提醒你。"
-		} else {
-			d.UnsubMsg = "退订失败，请稍后再试。"
-		}
+	d := s.unsubPageData(r)
+	if s.validUnsubToken(id, token) {
+		d.UnsubReady = true
+		d.UnsubID = id
+		d.UnsubToken = token
+		d.UnsubMsg = "请点击下方按钮确认退订，确认后这条评论的新回复不再发送邮件提醒。"
 	} else {
 		d.UnsubMsg = "退订链接无效或已失效。"
 	}
 	s.renderPage(w, r, "unsubscribe.html", d, cacheNone, http.StatusOK)
+}
+
+// unsubscribeConfirm 邮件退订：POST 校验来源、签名与频率后修改通知状态。
+func (s *Server) unsubscribeConfirm(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		failJSON(w, http.StatusForbidden, "来源校验失败")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		failJSON(w, http.StatusBadRequest, "表单无效")
+		return
+	}
+	id := int64(util.ParseNonNeg(r.FormValue("id"), 0, 1_000_000))
+	token := r.FormValue("token")
+	d := s.unsubPageData(r)
+	if !s.db(r).RateAllow("unsubscribe", clientIP(r), 10, time.Minute) {
+		d.UnsubMsg = "操作太频繁，请稍后再试。"
+		s.renderPage(w, r, "unsubscribe.html", d, cacheNone, http.StatusTooManyRequests)
+		return
+	}
+	if !s.validUnsubToken(id, token) {
+		d.UnsubMsg = "退订链接无效或已失效。"
+		s.renderPage(w, r, "unsubscribe.html", d, cacheNone, http.StatusBadRequest)
+		return
+	}
+	if err := s.db(r).SetCommentNotify(id, false); err != nil {
+		d.UnsubMsg = "退订失败，请稍后再试。"
+		s.renderPage(w, r, "unsubscribe.html", d, cacheNone, http.StatusInternalServerError)
+		return
+	}
+	d.UnsubOK = true
+	d.UnsubMsg = "已退订，这条评论之后的新回复不再发邮件提醒你。"
+	s.renderPage(w, r, "unsubscribe.html", d, cacheNone, http.StatusOK)
+}
+
+func (s *Server) unsubPageData(r *http.Request) *PageData {
+	d := s.baseData(r, "")
+	d.Title = "邮件退订 - " + d.Site.Name
+	d.Description = "关闭评论回复邮件提醒"
+	d.Canonical = d.Site.URL + "/unsubscribe"
+	return d
+}
+
+func (s *Server) validUnsubToken(id int64, token string) bool {
+	secret := s.DB.Setting("unsub_secret")
+	return secret != "" && id > 0 && subtle.ConstantTimeCompare([]byte(token), []byte(notify.SignUnsub(secret, id))) == 1
 }
 
 // statsPage 站点统计。
@@ -420,12 +461,12 @@ func (s *Server) momentsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	page := pageParam(r)
 	per := s.settingIntValue("moments_per_page", 10)
-	moments, total := s.DB.Moments(page, per, false)
+	moments, total := s.db(r).Moments(page, per, false)
 	d := s.baseData(r, "moments")
 	d.Moments = moments
 	d.MomentComments = map[int64][]*store.Comment{}
 	for _, m := range moments {
-		d.MomentComments[m.ID] = s.DB.CommentsForMoment(m.ID)
+		d.MomentComments[m.ID] = s.db(r).CommentsForMoment(m.ID)
 	}
 	d.Pagination = pagination(r, page, per, total)
 	d.Title = "瞬间 - " + d.Site.Name
@@ -461,9 +502,9 @@ func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg(r)
 	d := s.baseData(r, "about")
 	d.AboutHTML = s.aboutHTML(cfg)
-	d.Timeline = s.DB.Timeline()
+	d.Timeline = s.db(r).Timeline()
 	d.Skills = s.skills(cfg)
-	projects := s.DB.Projects()
+	projects := s.db(r).Projects()
 	if len(projects) > 3 {
 		projects = projects[:3]
 	}

@@ -20,7 +20,7 @@ func (s *Server) adminComments(w http.ResponseWriter, r *http.Request) {
 		Search:  strParam(r, "q"),
 		Kind:    strParam(r, "kind"),
 	}
-	items, total := s.DB.AdminComments(q)
+	items, total := s.db(r).AdminComments(q)
 	okJSON(w, map[string]any{"items": items, "total": total, "page": page})
 }
 
@@ -34,9 +34,9 @@ func (s *Server) adminCommentsBatch(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch in.Action {
 	case "approve", "reject", "pending":
-		err = s.DB.SetCommentStatus(in.IDs, in.Action)
+		err = s.db(r).SetCommentStatus(in.IDs, in.Action)
 	case "delete":
-		err = s.DB.DeleteComments(in.IDs)
+		err = s.db(r).DeleteComments(in.IDs)
 	default:
 		failJSON(w, http.StatusBadRequest, "未知操作")
 		return
@@ -68,7 +68,7 @@ func (s *Server) adminCommentStatus(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "状态无效")
 		return
 	}
-	if err := s.DB.SetCommentStatus([]int64{id}, in.Status); err != nil {
+	if err := s.db(r).SetCommentStatus([]int64{id}, in.Status); err != nil {
 		failJSON(w, http.StatusInternalServerError, "操作失败")
 		return
 	}
@@ -100,7 +100,7 @@ func (s *Server) notifyApprovedReply(id int64) {
 // adminCommentReply 站长回复。
 func (s *Server) adminCommentReply(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	parent, err := s.DB.CommentByID(id)
+	parent, err := s.db(r).CommentByID(id)
 	if err != nil {
 		failJSON(w, http.StatusNotFound, "评论不存在")
 		return
@@ -123,7 +123,7 @@ func (s *Server) adminCommentReply(w http.ResponseWriter, r *http.Request) {
 		EmailHash: utilHash(cfg["site_email"]), Content: content, Status: "approved",
 		IsOwner: true, UserAgent: r.UserAgent(), UALabel: "站长", CreatedAt: store.Now(),
 	}
-	if err := s.DB.CreateComment(comment); err != nil {
+	if err := s.db(r).CreateComment(comment); err != nil {
 		failJSON(w, http.StatusInternalServerError, "回复失败")
 		return
 	}
@@ -145,7 +145,7 @@ func (s *Server) adminCommentFlags(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &in) {
 		return
 	}
-	if err := s.DB.SetCommentFlags(id, in.Picked, in.Private); err != nil {
+	if err := s.db(r).SetCommentFlags(id, in.Picked, in.Private); err != nil {
 		failJSON(w, http.StatusInternalServerError, "操作失败")
 		return
 	}
@@ -156,7 +156,7 @@ func (s *Server) adminCommentFlags(w http.ResponseWriter, r *http.Request) {
 // adminCommentDelete 删除评论。
 func (s *Server) adminCommentDelete(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	if err := s.DB.DeleteComments([]int64{id}); err != nil {
+	if err := s.db(r).DeleteComments([]int64{id}); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -168,7 +168,7 @@ func (s *Server) adminCommentDelete(w http.ResponseWriter, r *http.Request) {
 // adminLinks 友链列表。
 func (s *Server) adminLinks(w http.ResponseWriter, r *http.Request) {
 	status := strParam(r, "status")
-	okJSON(w, map[string]any{"items": s.DB.AdminLinks(status)})
+	okJSON(w, map[string]any{"items": s.db(r).AdminLinks(status)})
 }
 
 type linkPayload struct {
@@ -204,7 +204,7 @@ func (s *Server) adminLinkSave(w http.ResponseWriter, r *http.Request) {
 	if link.Status == "" {
 		link.Status = "approved"
 	}
-	if err := s.DB.SaveLink(link); err != nil {
+	if err := s.db(r).SaveLink(link); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -212,7 +212,7 @@ func (s *Server) adminLinkSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminLinkDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.DB.DeleteLink(pathID(r)); err != nil {
+	if err := s.db(r).DeleteLink(pathID(r)); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -227,13 +227,13 @@ func (s *Server) adminLinksBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	switch in.Action {
 	case "approve", "reject", "pending":
-		if err := s.DB.SetLinkStatus(in.IDs, in.Action); err != nil {
+		if err := s.db(r).SetLinkStatus(in.IDs, in.Action); err != nil {
 			failJSON(w, http.StatusInternalServerError, "操作失败")
 			return
 		}
 	case "delete":
 		for _, id := range in.IDs {
-			_ = s.DB.DeleteLink(id)
+			_ = s.db(r).DeleteLink(id)
 		}
 	default:
 		failJSON(w, http.StatusBadRequest, "未知操作")
@@ -244,7 +244,7 @@ func (s *Server) adminLinksBatch(w http.ResponseWriter, r *http.Request) {
 
 // adminRemovals 已解除友链列表。
 func (s *Server) adminRemovals(w http.ResponseWriter, r *http.Request) {
-	okJSON(w, map[string]any{"items": s.DB.LinkRemovals()})
+	okJSON(w, map[string]any{"items": s.db(r).LinkRemovals()})
 }
 
 type removalPayload struct {
@@ -274,7 +274,7 @@ func (s *Server) adminRemovalSave(w http.ResponseWriter, r *http.Request) {
 		ID: in.ID, Name: in.Name, URL: in.URL, Reason: in.Reason,
 		ArchiveURL: in.ArchiveURL, RemovedAt: in.RemovedAt,
 	}
-	if err := s.DB.SaveLinkRemoval(item); err != nil {
+	if err := s.db(r).SaveLinkRemoval(item); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -288,7 +288,7 @@ func (s *Server) adminRemovalDelete(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "参数错误")
 		return
 	}
-	if err := s.DB.DeleteLinkRemoval(id); err != nil {
+	if err := s.db(r).DeleteLinkRemoval(id); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -297,7 +297,7 @@ func (s *Server) adminRemovalDelete(w http.ResponseWriter, r *http.Request) {
 
 // adminProjects 项目列表。
 func (s *Server) adminProjects(w http.ResponseWriter, r *http.Request) {
-	okJSON(w, map[string]any{"items": s.DB.Projects()})
+	okJSON(w, map[string]any{"items": s.db(r).Projects()})
 }
 
 type projectPayload struct {
@@ -332,14 +332,14 @@ func (s *Server) adminProjectSave(w http.ResponseWriter, r *http.Request) {
 		Featured: in.Featured, GitHubRepo: in.GitHubRepo, CustomName: in.CustomName,
 	}
 	if in.ID > 0 {
-		if old, err := s.DB.ProjectByID(in.ID); err == nil {
+		if old, err := s.db(r).ProjectByID(in.ID); err == nil {
 			p.ReadmeHTML = old.ReadmeHTML
 			p.ReadmeFetchedAt = old.ReadmeFetchedAt
 			p.PushedAt = old.PushedAt
 			p.Languages = old.Languages
 		}
 	}
-	if err := s.DB.SaveProject(p); err != nil {
+	if err := s.db(r).SaveProject(p); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -347,7 +347,7 @@ func (s *Server) adminProjectSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminProjectDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.DB.DeleteProject(pathID(r)); err != nil {
+	if err := s.db(r).DeleteProject(pathID(r)); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -360,7 +360,7 @@ func (s *Server) adminProjectSync(w http.ResponseWriter, r *http.Request) {
 		ID int64 `json:"id"`
 	}
 	_ = readJSON(r, &in)
-	msg, err := s.syncGitHubProjects(in.ID)
+	msg, err := s.syncGitHubProjects(r.Context(), in.ID)
 	if err != nil {
 		failJSON(w, http.StatusBadGateway, err.Error())
 		return
@@ -370,7 +370,7 @@ func (s *Server) adminProjectSync(w http.ResponseWriter, r *http.Request) {
 
 // adminTimeline 时间线列表。
 func (s *Server) adminTimeline(w http.ResponseWriter, r *http.Request) {
-	okJSON(w, map[string]any{"items": s.DB.Timeline()})
+	okJSON(w, map[string]any{"items": s.db(r).Timeline()})
 }
 
 func (s *Server) adminTimelineSave(w http.ResponseWriter, r *http.Request) {
@@ -387,7 +387,7 @@ func (s *Server) adminTimelineSave(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "日期和内容必填")
 		return
 	}
-	if err := s.DB.SaveTimeline(&in); err != nil {
+	if err := s.db(r).SaveTimeline(&in); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -395,7 +395,7 @@ func (s *Server) adminTimelineSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminTimelineDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.DB.DeleteTimeline(pathID(r)); err != nil {
+	if err := s.db(r).DeleteTimeline(pathID(r)); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -406,7 +406,7 @@ func (s *Server) adminTimelineDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminMoments(w http.ResponseWriter, r *http.Request) {
 	page := intParam(r, "page", 1)
 	per := intParam(r, "per_page", 20)
-	items, total := s.DB.Moments(page, per, true)
+	items, total := s.db(r).Moments(page, per, true)
 	okJSON(w, map[string]any{"items": items, "total": total})
 }
 
@@ -436,7 +436,7 @@ func (s *Server) adminMomentSave(w http.ResponseWriter, r *http.Request) {
 		ID: in.ID, Content: in.Content, Images: in.Images, Tags: in.Tags,
 		Location: in.Location, Private: in.Private, Status: in.Status,
 	}
-	if err := s.DB.SaveMoment(m); err != nil {
+	if err := s.db(r).SaveMoment(m); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -444,7 +444,7 @@ func (s *Server) adminMomentSave(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) adminMomentDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.DB.DeleteMoment(pathID(r)); err != nil {
+	if err := s.db(r).DeleteMoment(pathID(r)); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -454,12 +454,12 @@ func (s *Server) adminMomentDelete(w http.ResponseWriter, r *http.Request) {
 // 工具
 
 func (s *Server) audit(r *http.Request, action string) {
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	actor := "admin"
 	if user != nil {
 		actor = user.Username
 	}
-	s.DB.AddAudit(actor, action, "", 0, action, clientIP(r))
+	s.db(r).AddAudit(actor, action, "", 0, action, clientIP(r))
 }
 
 func utilHash(s string) string {

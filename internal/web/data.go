@@ -161,8 +161,11 @@ type PageData struct {
 
 	PrivacyHTML template.HTML
 
-	UnsubOK  bool
-	UnsubMsg string
+	UnsubOK    bool
+	UnsubReady bool
+	UnsubMsg   string
+	UnsubID    int64
+	UnsubToken string
 
 	BannerImage  string
 	BannerTitle  string
@@ -185,10 +188,6 @@ func (d *PageData) B(key string) bool {
 
 func (d *PageData) I(key string, def int) int {
 	return setting.Int(d.Settings, key, def)
-}
-
-func (s *Server) siteInfo() Site {
-	return s.siteInfoFrom(s.DB.Settings())
 }
 
 // siteInfoFrom 基于已取得的设置快照构造站点信息，避免同一请求内重复读取设置。

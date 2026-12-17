@@ -45,7 +45,7 @@
 
 | 层 | 技术 |
 | --- | --- |
-| 后端 | Go 1.26+ |
+| 后端 | Go 1.26.0+（必须，依赖要求） |
 | 数据库 | SQLite（`modernc.org/sqlite`，纯 Go，无需 CGO） |
 | 模板 | `html/template` + `goldmark` Markdown |
 | 前端 | 原生 JavaScript、Vue 3（本地 vendor，无 CDN 依赖） |
@@ -83,7 +83,8 @@
 
 ### 环境要求
 
-- Go **1.26 或更高版本**
+- Go **1.26.0 或更高版本**（`modernc.org/sqlite` 等依赖要求 Go 1.26，低版本无法构建）
+- 建议提前安装 Go 1.26；若本机只有旧版，`GOTOOLCHAIN=auto` 会联网下载工具链，离线环境请使用 Go 1.26+ 并设置 `GOTOOLCHAIN=local`
 - 无需单独安装 SQLite；数据库驱动为纯 Go 实现
 
 ### 构建与运行

@@ -36,7 +36,7 @@ func (s *Server) syncLoop(ctx context.Context) {
 			return
 		case <-time.After(time.Duration(hours) * time.Hour):
 			if s.DB.Setting("github_username") != "" {
-				_, _ = s.syncGitHubProjects(0)
+				_, _ = s.syncGitHubProjects(ctx, 0)
 			}
 		}
 	}
@@ -53,7 +53,7 @@ func (s *Server) cleanupLoop(ctx context.Context) {
 		case <-ticker.C:
 			s.DB.CleanupSessions()
 			s.DB.CleanupCaptcha()
-			_, _ = s.DB.SQL().Exec(`DELETE FROM rate_events WHERE ts < ?`, float64(time.Now().Add(-48*time.Hour).Unix()))
+			_, _ = s.DB.SQL().ExecContext(ctx, `DELETE FROM rate_events WHERE ts < ?`, float64(time.Now().Add(-48*time.Hour).Unix()))
 			s.autoBackup()
 		}
 	}
@@ -98,8 +98,8 @@ func (s *Server) aiReplyTo(c *store.Comment, reply string) (*store.Comment, erro
 }
 
 // aiModerate 异步 AI 审核。
-func (s *Server) aiModerate(c *store.Comment, p *store.Post) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (s *Server) aiModerate(parent context.Context, c *store.Comment, p *store.Post) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	title := ""
 	if p != nil {

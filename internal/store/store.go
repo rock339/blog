@@ -1,9 +1,11 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,13 +24,29 @@ var schemaSQL string
 type DB struct {
 	sql      *sql.DB
 	Path     string
-	settings atomic.Value // map[string]string
+	settings *atomic.Value // map[string]string；指针共享，请求副本写入后全局可见
 	limiter  *rateLimiter
+	ctx      context.Context
+}
+
+// WithContext 返回共享底层连接池与状态、但绑定指定 context 的 DB 副本。
+func (db *DB) WithContext(ctx context.Context) *DB {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &DB{sql: db.sql, Path: db.Path, settings: db.settings, limiter: db.limiter, ctx: ctx}
+}
+
+func (db *DB) context() context.Context {
+	if db.ctx != nil {
+		return db.ctx
+	}
+	return context.Background()
 }
 
 // Open 打开（并初始化）数据库。
 func Open(path string) (*DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, err
 	}
 	dsn := "file:" + path + "?_pragma=busy_timeout(8000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
@@ -39,10 +57,10 @@ func Open(path string) (*DB, error) {
 	}
 	raw.SetMaxOpenConns(8)
 	raw.SetMaxIdleConns(8)
-	if err := raw.Ping(); err != nil {
+	if err := raw.PingContext(context.Background()); err != nil {
 		return nil, err
 	}
-	db := &DB{sql: raw, Path: path, limiter: newRateLimiter()}
+	db := &DB{sql: raw, Path: path, settings: new(atomic.Value), limiter: newRateLimiter()}
 	db.settings.Store(map[string]string{})
 	if err := db.migrate(); err != nil {
 		return nil, err
@@ -58,57 +76,19 @@ func (db *DB) SQL() *sql.DB { return db.sql }
 func (db *DB) Close() error { return db.sql.Close() }
 
 func (db *DB) migrate() error {
-	if _, err := db.sql.Exec(schemaSQL); err != nil {
+	if _, err := db.sql.ExecContext(db.context(), schemaSQL); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	if err := db.migratePostWordCount(); err != nil {
 		return err
 	}
-	// 已下线能力（订阅服务、探针、服务状态、Bark 插件模式、朋友圈/RSS 抓取）的遗留数据清理。
-	for _, q := range []string{
-		`DROP TABLE IF EXISTS subscriptions`,
-		`DROP TABLE IF EXISTS service_checks`,
-		`DROP TABLE IF EXISTS probe_samples`,
-		`DROP TABLE IF EXISTS probe_nodes`,
-		`DROP TABLE IF EXISTS plugins`,
-		`DROP TABLE IF EXISTS feed_items`,
-		`DELETE FROM settings WHERE key IN ('nav_subscriptions','nav_status','nav_probe',
-			'monitor_services','monitor_interval','status_page_enable','status_expiry_aliyun',
-			'status_expiry_tencent','status_expiry_other','probe_enable','probe_token',
-			'probe_interval','probe_retain_hours','cache_ttl_status',
-			'admin_comments_per_page','projects_per_page','ai_link_moderation',
-			'ai_link_auto_approve','ai_extra_blocked_words',
-			'ai_comment_min_length','home_banner_enable','home_typewriter_enable',
-			'home_wallpaper_source','home_wallpaper_urls','home_wallpaper_api','home_wallpaper_switch',
-			'bark_group','bark_icon','bark_sound','bark_volume','bark_badge','bark_badge_enabled',
-			'bark_interactive_level','bark_normal_level','bark_security_call','bark_archive',
-			'bark_archive_ttl','bark_action','bark_auto_copy','bark_copy','bark_content_max_length',
-			'bark_merge_window','bark_quiet_enabled','bark_quiet_from','bark_quiet_to','bark_rate_limit',
-			'bark_encrypt_enabled','bark_encrypt_algorithm','bark_encrypt_mode','bark_encrypt_padding',
-			'bark_encrypt_key',
-			'nav_posts','nav_categories','nav_tags','nav_projects','nav_links','nav_friends',
-			'nav_moments','nav_photos','nav_about','nav_privacy','nav_stats','nav_archives',
-			'aside_author','aside_notice','aside_categories','aside_tags','aside_webinfo','aside_comments',
-			'post_toc','post_copyright','post_share','post_related','post_prev_next','post_views',
-			'post_reading_time','post_comment','code_highlight','image_lightbox','home_posts_count',
-			'cache_ttl_home','cache_ttl_post','cache_ttl_list','cache_ttl_feed',
-			'upload_image_ext','upload_media_ext','upload_file_ext','watermark_position','watermark_size',
-			'orphan_auto_clean','orphan_retention_days','unify_www',
-			'feed_full_images','feed_categories','feed_copyright','comment_display','fab_shape',
-			'links_feed_items','links_feed_enable','links_feed_hours','friends_page_items')`,
-		`DELETE FROM settings WHERE key LIKE 'hero_%'`,
-	} {
-		if _, err := db.sql.Exec(q); err != nil {
-			return fmt.Errorf("migrate cleanup: %w", err)
-		}
-	}
 	// 旧库可能残留朋友圈（友链 RSS 抓取）写入 links 表的字段，新库 schema 已不含这些列。
 	// 逐个检测后删除，避免在缺失列时执行 DROP COLUMN 报错。
 	for _, col := range []string{"rss", "feed_state", "feed_error", "feed_checked_at", "feed_count"} {
 		var n int
-		_ = db.sql.QueryRow(`SELECT COUNT(1) FROM pragma_table_info('links') WHERE name=?`, col).Scan(&n)
+		_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(1) FROM pragma_table_info('links') WHERE name=?`, col).Scan(&n)
 		if n > 0 {
-			if _, err := db.sql.Exec(`ALTER TABLE links DROP COLUMN ` + col); err != nil {
+			if _, err := db.sql.ExecContext(db.context(), `ALTER TABLE links DROP COLUMN `+col); err != nil {
 				return fmt.Errorf("migrate drop column %s: %w", col, err)
 			}
 		}
@@ -119,21 +99,21 @@ func (db *DB) migrate() error {
 // migratePostWordCount 为旧库补充 word_count 列并回填，避免 Stats 每次全表扫描正文。
 func (db *DB) migratePostWordCount() error {
 	var n int
-	if err := db.sql.QueryRow(`SELECT COUNT(1) FROM pragma_table_info('posts') WHERE name='word_count'`).Scan(&n); err != nil {
+	if err := db.sql.QueryRowContext(db.context(), `SELECT COUNT(1) FROM pragma_table_info('posts') WHERE name='word_count'`).Scan(&n); err != nil {
 		return fmt.Errorf("migrate word_count check: %w", err)
 	}
 	if n > 0 {
 		return nil
 	}
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`ALTER TABLE posts ADD COLUMN word_count INTEGER NOT NULL DEFAULT 0`); err != nil {
+	if _, err := tx.ExecContext(db.context(), `ALTER TABLE posts ADD COLUMN word_count INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return fmt.Errorf("migrate add word_count: %w", err)
 	}
-	if _, err := tx.Exec(`UPDATE posts SET word_count=LENGTH(content) WHERE LENGTH(content)>0`); err != nil {
+	if _, err := tx.ExecContext(db.context(), `UPDATE posts SET word_count=LENGTH(content) WHERE LENGTH(content)>0`); err != nil {
 		return fmt.Errorf("migrate backfill word_count: %w", err)
 	}
 	return tx.Commit()
@@ -145,12 +125,12 @@ func Now() string { return time.Now().Format("2006-01-02 15:04:05") }
 // BackupTo 备份数据库到指定文件。
 func (db *DB) BackupTo(path string) error {
 	escaped := strings.ReplaceAll(path, "'", "''")
-	_, err := db.sql.Exec(fmt.Sprintf("VACUUM INTO '%s'", escaped))
+	_, err := db.sql.ExecContext(db.context(), fmt.Sprintf("VACUUM INTO '%s'", escaped))
 	return err
 }
 
 func (db *DB) loadSettings() error {
-	rows, err := db.sql.Query(`SELECT key, value FROM settings`)
+	rows, err := db.sql.QueryContext(db.context(), `SELECT key, value FROM settings`)
 	if err != nil {
 		return err
 	}
@@ -188,19 +168,19 @@ func (db *DB) SetSettings(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.Prepare(`INSERT INTO settings(key,value) VALUES(?,?)
+	stmt, err := tx.PrepareContext(db.context(), `INSERT INTO settings(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = stmt.Close() }()
 	for k, v := range values {
-		if _, err := stmt.Exec(k, v); err != nil {
+		if _, err := stmt.ExecContext(db.context(), k, v); err != nil {
 			return err
 		}
 	}
@@ -236,7 +216,7 @@ type Stats struct {
 
 func (db *DB) Stats() Stats {
 	var s Stats
-	_ = db.sql.QueryRow(`SELECT
+	err := db.sql.QueryRowContext(db.context(), `SELECT
 		(SELECT COUNT(*) FROM posts WHERE status='published' AND deleted_at IS NULL),
 		(SELECT COUNT(*) FROM categories),
 		(SELECT COUNT(DISTINCT je.value) FROM posts p, json_each(p.tags) je
@@ -251,6 +231,9 @@ func (db *DB) Stats() Stats {
 		(SELECT COALESCE(SUM(word_count),0) FROM posts WHERE deleted_at IS NULL)`).
 		Scan(&s.Posts, &s.Categories, &s.Tags, &s.Comments, &s.Pending, &s.Projects,
 			&s.Links, &s.PendingLink, &s.Moments, &s.Views, &s.Words)
+	if err != nil {
+		log.Printf("store: 统计信息查询失败：%v", err)
+	}
 	return s
 }
 
@@ -294,19 +277,25 @@ func pageArgs(page, perPage, defPerPage int) []any {
 	return []any{perPage, (page - 1) * perPage}
 }
 
-// queryList 执行查询并逐行扫描为列表；查询失败返回空列表。
+// queryList 执行查询并逐行扫描为列表；查询失败会记录日志并返回空列表。
 func queryList[T any](db *DB, query string, scan func(rowScanner, *T) error, args ...any) []T {
-	rows, err := db.sql.Query(query, args...)
+	rows, err := db.sql.QueryContext(db.context(), query, args...)
 	if err != nil {
+		log.Printf("store: 查询失败：%v", err)
 		return []T{}
 	}
 	defer func() { _ = rows.Close() }()
 	out := []T{}
 	for rows.Next() {
 		var v T
-		if scan(rows, &v) == nil {
-			out = append(out, v)
+		if err := scan(rows, &v); err != nil {
+			log.Printf("store: 扫描结果失败：%v", err)
+			continue
 		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("store: 遍历结果失败：%v", err)
 	}
 	return out
 }
@@ -314,7 +303,7 @@ func queryList[T any](db *DB, query string, scan func(rowScanner, *T) error, arg
 // queryOne 查询单行并扫描为对象。
 func queryOne[T any](db *DB, query string, scan func(rowScanner, *T) error, args ...any) (*T, error) {
 	var v T
-	if err := scan(db.sql.QueryRow(query, args...), &v); err != nil {
+	if err := scan(db.sql.QueryRowContext(db.context(), query, args...), &v); err != nil {
 		return nil, err
 	}
 	return &v, nil

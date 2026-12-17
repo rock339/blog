@@ -20,7 +20,7 @@ func (s *Server) adminPosts(w http.ResponseWriter, r *http.Request) {
 		Status:  strParam(r, "status"),
 		Search:  strParam(r, "q"),
 	}
-	posts, total, err := s.DB.AdminPosts(q)
+	posts, total, err := s.db(r).AdminPosts(q)
 	if err != nil {
 		failJSON(w, http.StatusInternalServerError, "查询失败")
 		return
@@ -30,13 +30,13 @@ func (s *Server) adminPosts(w http.ResponseWriter, r *http.Request) {
 
 // adminPostsTrash 回收站。
 func (s *Server) adminPostsTrash(w http.ResponseWriter, r *http.Request) {
-	posts, total, _ := s.DB.AdminPosts(store.PostQuery{Page: 1, PerPage: 200, Trash: true})
+	posts, total, _ := s.db(r).AdminPosts(store.PostQuery{Page: 1, PerPage: 200, Trash: true})
 	okJSON(w, map[string]any{"items": posts, "total": total})
 }
 
 // adminPostGet 文章详情。
 func (s *Server) adminPostGet(w http.ResponseWriter, r *http.Request) {
-	p, err := s.DB.PostByID(pathID(r))
+	p, err := s.db(r).PostByID(pathID(r))
 	if err != nil {
 		failJSON(w, http.StatusNotFound, "文章不存在")
 		return
@@ -154,7 +154,7 @@ func (s *Server) adminPostCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Slug = s.uniquePostSlug(p.Slug, 0)
-	if err := s.DB.CreatePost(p); err != nil {
+	if err := s.db(r).CreatePost(p); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -165,7 +165,7 @@ func (s *Server) adminPostCreate(w http.ResponseWriter, r *http.Request) {
 // adminPostUpdate 更新文章。
 func (s *Server) adminPostUpdate(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	old, err := s.DB.PostByID(id)
+	old, err := s.db(r).PostByID(id)
 	if err != nil {
 		failJSON(w, http.StatusNotFound, "文章不存在")
 		return
@@ -184,7 +184,7 @@ func (s *Server) adminPostUpdate(w http.ResponseWriter, r *http.Request) {
 	if in.CreatedAt == "" {
 		p.CreatedAt = old.CreatedAt
 	}
-	if err := s.DB.UpdatePost(p); err != nil {
+	if err := s.db(r).UpdatePost(p); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
@@ -199,7 +199,7 @@ func (s *Server) adminPostDelete(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "参数错误")
 		return
 	}
-	if err := s.DB.TrashPosts([]int64{id}); err != nil {
+	if err := s.db(r).TrashPosts([]int64{id}); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -217,17 +217,17 @@ func (s *Server) adminPostBatch(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch in.Action {
 	case "publish", "draft", "hidden":
-		err = s.DB.SetPostsStatus(in.IDs, in.Action)
+		err = s.db(r).SetPostsStatus(in.IDs, in.Action)
 	case "trash":
-		err = s.DB.TrashPosts(in.IDs)
+		err = s.db(r).TrashPosts(in.IDs)
 	case "restore":
-		err = s.DB.RestorePosts(in.IDs)
+		err = s.db(r).RestorePosts(in.IDs)
 	case "purge", "empty":
-		err = s.DB.PurgePosts(in.IDs)
+		err = s.db(r).PurgePosts(in.IDs)
 	case "featured":
-		err = s.DB.SetPostsFeatured(in.IDs, true)
+		err = s.db(r).SetPostsFeatured(in.IDs, true)
 	case "unfeatured":
-		err = s.DB.SetPostsFeatured(in.IDs, false)
+		err = s.db(r).SetPostsFeatured(in.IDs, false)
 	default:
 		failJSON(w, http.StatusBadRequest, "未知操作")
 		return
@@ -264,7 +264,7 @@ func (s *Server) afterPostChange(action string, p *store.Post) {
 
 // adminCategories 分类列表。
 func (s *Server) adminCategories(w http.ResponseWriter, r *http.Request) {
-	okJSON(w, map[string]any{"items": s.DB.Categories()})
+	okJSON(w, map[string]any{"items": s.db(r).Categories()})
 }
 
 // adminCategorySave 新建 / 更新分类。
@@ -286,7 +286,7 @@ func (s *Server) adminCategorySave(w http.ResponseWriter, r *http.Request) {
 	} else {
 		in.Slug = util.Slugify(in.Slug)
 	}
-	if err := s.DB.SaveCategory(&in); err != nil {
+	if err := s.db(r).SaveCategory(&in); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败："+err.Error())
 		return
 	}
@@ -295,7 +295,7 @@ func (s *Server) adminCategorySave(w http.ResponseWriter, r *http.Request) {
 
 // adminCategoryDelete 删除分类。
 func (s *Server) adminCategoryDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.DB.DeleteCategory(pathID(r)); err != nil {
+	if err := s.db(r).DeleteCategory(pathID(r)); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
@@ -304,7 +304,7 @@ func (s *Server) adminCategoryDelete(w http.ResponseWriter, r *http.Request) {
 
 // adminTags 标签统计。
 func (s *Server) adminTags(w http.ResponseWriter, r *http.Request) {
-	okJSON(w, map[string]any{"items": s.DB.Tags()})
+	okJSON(w, map[string]any{"items": s.db(r).Tags()})
 }
 
 // adminSettings 读取设置。
@@ -340,18 +340,18 @@ func (s *Server) adminSettingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	applyThemePreset(clean)
-	if err := s.DB.SetSettings(clean); err != nil {
+	if err := s.db(r).SetSettings(clean); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
-	s.cache.Configure(s.DB.Setting("cache_enabled") == "1", s.DB.Setting("cache_disk") == "1")
+	s.cache.Configure(s.db(r).Setting("cache_enabled") == "1", s.db(r).Setting("cache_disk") == "1")
 	s.PurgeCache()
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	actor := "admin"
 	if user != nil {
 		actor = user.Username
 	}
-	s.DB.AddAudit(actor, "settings_update", "settings", 0, fmt.Sprintf("%d 项设置", len(clean)), clientIP(r))
+	s.db(r).AddAudit(actor, "settings_update", "settings", 0, fmt.Sprintf("%d 项设置", len(clean)), clientIP(r))
 	okJSON(w, map[string]any{"message": "设置已保存", "saved": len(clean)})
 }
 

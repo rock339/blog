@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
@@ -69,7 +70,7 @@ func (m *Mailer) NotifyComment(c *store.Comment, p *store.Post) {
 // SignUnsub 生成退订签名（HMAC-SHA256 十六进制前 32 位）。
 func SignUnsub(secret string, id int64) string {
 	mac := hmac.New(sha256.New, []byte(secret))
-	fmt.Fprintf(mac, "unsub:%d", id)
+	_, _ = fmt.Fprintf(mac, "unsub:%d", id)
 	return hex.EncodeToString(mac.Sum(nil))[:32]
 }
 
@@ -196,14 +197,16 @@ func (m *Mailer) send(to, subject, body string) error {
 	var client *smtp.Client
 	var err error
 	tlsMode := util.ValueOr(cfg["smtp_tls"], "ssl")
+	dialer := &net.Dialer{Timeout: timeout}
 	if tlsMode == "ssl" {
-		conn, dialErr := tls.DialWithDialer(&net.Dialer{Timeout: timeout}, "tcp", addr, &tls.Config{ServerName: host})
+		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host}}
+		conn, dialErr := tlsDialer.DialContext(context.Background(), "tcp", addr)
 		if dialErr != nil {
 			return dialErr
 		}
 		client, err = smtp.NewClient(conn, host)
 	} else {
-		conn, dialErr := net.DialTimeout("tcp", addr, timeout)
+		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
 		if dialErr != nil {
 			return dialErr
 		}

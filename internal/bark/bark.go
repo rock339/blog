@@ -2,6 +2,7 @@ package bark
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -352,7 +353,7 @@ func (s *Service) send(cfg Config, dev Device, params map[string]any) error {
 	client := &http.Client{Timeout: 10 * time.Second}
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
-		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, endpoint, bytes.NewReader(body))
 		if err != nil {
 			return err
 		}

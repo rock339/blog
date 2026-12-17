@@ -19,7 +19,7 @@ type AuditLog struct {
 
 // AddAudit 写审计记录。
 func (db *DB) AddAudit(actor, action, targetType string, targetID int64, detail, ip string) {
-	_, _ = db.sql.Exec(`INSERT INTO audit_logs(actor,action,target_type,target_id,detail,ip,created_at)
+	_, _ = db.sql.ExecContext(db.context(), `INSERT INTO audit_logs(actor,action,target_type,target_id,detail,ip,created_at)
 		VALUES(?,?,?,?,?,?,?)`, actor, action, targetType, targetID, detail, ip, Now())
 }
 
@@ -56,7 +56,7 @@ func (db *DB) Audits(q AuditQuery) ([]AuditLog, int) {
 	}
 	where := strings.Join(conds, " AND ")
 	var total int
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE `+where, args...).Scan(&total)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM audit_logs WHERE `+where, args...).Scan(&total)
 	list := queryList(db, `SELECT id,actor,action,target_type,target_id,detail,ip,created_at
 		FROM audit_logs WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`,
 		func(r rowScanner, a *AuditLog) error {
@@ -81,7 +81,7 @@ type AILog struct {
 
 // AddAILog 写 AI 记录。
 func (db *DB) AddAILog(l *AILog) {
-	_, _ = db.sql.Exec(`INSERT INTO ai_logs(scene,target,model,prompt,reply,verdict,ok,latency_ms,created_at)
+	_, _ = db.sql.ExecContext(db.context(), `INSERT INTO ai_logs(scene,target,model,prompt,reply,verdict,ok,latency_ms,created_at)
 		VALUES(?,?,?,?,?,?,?,?,?)`, l.Scene, l.Target, l.Model, l.Prompt, l.Reply, l.Verdict,
 		boolInt(l.OK), l.LatencyMS, Now())
 }
@@ -95,7 +95,7 @@ func (db *DB) AILogs(page, perPage int, scene string) ([]AILog, int) {
 		args = append(args, scene)
 	}
 	var total int
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM ai_logs WHERE `+where, args...).Scan(&total)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM ai_logs WHERE `+where, args...).Scan(&total)
 	list := queryList(db, `SELECT id,scene,target,model,prompt,reply,verdict,ok,latency_ms,created_at
 		FROM ai_logs WHERE `+where+` ORDER BY id DESC LIMIT ? OFFSET ?`,
 		func(r rowScanner, l *AILog) error {
@@ -123,6 +123,6 @@ type OSSObject struct {
 
 // AddOSSObject 记录对象。
 func (db *DB) AddOSSObject(key string, size int64) {
-	_, _ = db.sql.Exec(`INSERT INTO oss_objects(key,size,uploaded_at) VALUES(?,?,?)
+	_, _ = db.sql.ExecContext(db.context(), `INSERT INTO oss_objects(key,size,uploaded_at) VALUES(?,?,?)
 		ON CONFLICT(key) DO UPDATE SET size=excluded.size, uploaded_at=excluded.uploaded_at`, key, size, Now())
 }

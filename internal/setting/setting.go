@@ -79,7 +79,6 @@ var Fields = []Field{
 	txt("site_github", "GitHub 主页", "site", ""),
 	txt("site_birthday", "建站日期", "site", "2024-01-01"),
 	txt("site_icp", "ICP 备案号", "site", ""),
-	txt("footer_text", "页脚自定义文案", "site", "Powered by Go · SQLite · Vue"),
 
 	// 首页
 	txt("home_banner_image", "首屏背景图", "content", "", "留空使用内置壁纸；填写后全站首屏固定使用该图"),

@@ -16,7 +16,7 @@ import (
 
 // adminCaptcha 后台登录验证码。
 func (s *Server) adminCaptcha(w http.ResponseWriter, r *http.Request) {
-	if !s.DB.RateAllow("adm_captcha", clientIP(r), 20, time.Minute) {
+	if !s.db(r).RateAllow("adm_captcha", clientIP(r), 20, time.Minute) {
 		failJSON(w, http.StatusTooManyRequests, "请求太频繁")
 		return
 	}
@@ -25,7 +25,7 @@ func (s *Server) adminCaptcha(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "验证码生成失败")
 		return
 	}
-	s.DB.SaveCaptcha(cap.Nonce, auth.AnswerHash(cap.Nonce, cap.Answer), time.Now().Add(5*time.Minute).Unix())
+	s.db(r).SaveCaptcha(cap.Nonce, auth.AnswerHash(cap.Nonce, cap.Answer), time.Now().Add(5*time.Minute).Unix())
 	okJSON(w, map[string]any{
 		"nonce": cap.Nonce,
 		"image": "data:image/png;base64," + base64.StdEncoding.EncodeToString(cap.PNG),
@@ -49,7 +49,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.cfg(r)
 	ip := clientIP(r)
-	attempt := s.DB.LoginAttempt(ip)
+	attempt := s.db(r).LoginAttempt(ip)
 	now := float64(time.Now().Unix())
 	if attempt.LockedUntil > now {
 		wait := int(attempt.LockedUntil - now)
@@ -62,13 +62,13 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if setting.Bool(cfg, "login_captcha") {
-		hash, ok := s.DB.ConsumeCaptcha(in.CaptchaNonce)
+		hash, ok := s.db(r).ConsumeCaptcha(in.CaptchaNonce)
 		if !ok || !constantTimeEq(hash, auth.AnswerHash(in.CaptchaNonce, in.CaptchaAnswer)) {
 			failJSON(w, http.StatusBadRequest, "验证码不正确或已过期")
 			return
 		}
 	}
-	user, err := s.DB.User()
+	user, err := s.db(r).User()
 	if err != nil {
 		failJSON(w, http.StatusInternalServerError, "管理员账号未初始化")
 		return
@@ -76,8 +76,8 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	if !constantTimeEq(strings.TrimSpace(in.Username), user.Username) || !auth.VerifyPassword(user.PasswordHash, in.Password) {
 		maxFails := setting.Int(cfg, "login_max_fails", 5)
 		lockMin := setting.Int(cfg, "login_lock_minutes", 5)
-		s.DB.RecordLoginFail(ip, maxFails, time.Duration(lockMin)*time.Minute)
-		s.DB.AddAudit("system", "login_fail", "user", user.ID, "登录失败", ip)
+		s.db(r).RecordLoginFail(ip, maxFails, time.Duration(lockMin)*time.Minute)
+		s.db(r).AddAudit("system", "login_fail", "user", user.ID, "登录失败", ip)
 		s.Bark.NotifyEvent("login_fail", "登录失败", fmt.Sprintf("IP %s 尝试登录后台，用户名：%s", ip, in.Username), "", 0)
 		failJSON(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
@@ -94,12 +94,12 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 				failJSON(w, http.StatusUnauthorized, "恢复码无效")
 				return
 			}
-			_ = s.DB.UpdateTOTP(user.TOTPSecret, true, updated)
+			_ = s.db(r).UpdateTOTP(user.TOTPSecret, true, updated)
 			recoveryUsed = true
 		} else if !auth.VerifyTOTP(user.TOTPSecret, in.Code) {
 			maxFails := setting.Int(cfg, "login_max_fails", 5)
 			lockMin := setting.Int(cfg, "login_lock_minutes", 5)
-			s.DB.RecordLoginFail(ip, maxFails, time.Duration(lockMin)*time.Minute)
+			s.db(r).RecordLoginFail(ip, maxFails, time.Duration(lockMin)*time.Minute)
 			failJSON(w, http.StatusUnauthorized, "动态验证码不正确")
 			return
 		}
@@ -114,13 +114,13 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		Token: util.HashString(token), UserID: user.ID, CSRF: csrf, IP: ip, UserAgent: r.UserAgent(),
 		CreatedAt: store.Now(), ExpiresAt: time.Now().AddDate(0, 0, days).Format("2006-01-02 15:04:05"),
 	}
-	if err := s.DB.CreateSession(sess); err != nil {
+	if err := s.db(r).CreateSession(sess); err != nil {
 		failJSON(w, http.StatusInternalServerError, "会话创建失败")
 		return
 	}
-	s.DB.ResetLoginFail(ip)
+	s.db(r).ResetLoginFail(ip)
 	s.setSessionCookie(w, r, token, days)
-	s.DB.AddAudit(user.Username, "login", "user", user.ID, "登录成功", ip)
+	s.db(r).AddAudit(user.Username, "login", "user", user.ID, "登录成功", ip)
 	s.Bark.NotifyEvent("login", "后台登录", fmt.Sprintf("IP %s 登录成功", ip), "", 0)
 	okJSON(w, map[string]any{
 		"csrf": csrf, "username": user.Username,
@@ -143,7 +143,7 @@ func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if c, err := r.Cookie(cookieSession); err == nil {
-		s.DB.DeleteSession(util.HashString(c.Value))
+		s.db(r).DeleteSession(util.HashString(c.Value))
 	}
 	s.clearSessionCookie(w, r)
 	okJSON(w, nil)
@@ -153,10 +153,10 @@ func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminSession(w http.ResponseWriter, r *http.Request) {
 	sess := s.currentSession(r)
 	if sess == nil {
-		okJSON(w, map[string]any{"authenticated": false, "site": s.siteInfo().Name})
+		okJSON(w, map[string]any{"authenticated": false, "site": s.siteInfoFrom(s.cfg(r)).Name})
 		return
 	}
-	user, err := s.DB.User()
+	user, err := s.db(r).User()
 	if err != nil {
 		okJSON(w, map[string]any{"authenticated": false})
 		return
@@ -167,20 +167,20 @@ func (s *Server) adminSession(w http.ResponseWriter, r *http.Request) {
 		"csrf":          sess.CSRF,
 		"totp_enabled":  user.TOTPEnabled,
 		"recovery_left": auth.RecoveryCodeCount(user.RecoveryCodes),
-		"site":          s.siteInfo().Name,
+		"site":          s.siteInfoFrom(s.cfg(r)).Name,
 		"version":       s.Version,
 	})
 }
 
 // adminDashboard 仪表盘。
 func (s *Server) adminDashboard(w http.ResponseWriter, r *http.Request) {
-	stats := s.DB.Stats()
-	cs := s.DB.CommentStats()
-	recent, _ := s.DB.AdminComments(store.AdminCommentQuery{Page: 1, PerPage: 6})
-	posts, _, _ := s.DB.AdminPosts(store.PostQuery{Page: 1, PerPage: 5})
-	audits, _ := s.DB.Audits(store.AuditQuery{Page: 1, PerPage: 8})
+	stats := s.db(r).Stats()
+	cs := s.db(r).CommentStats()
+	recent, _ := s.db(r).AdminComments(store.AdminCommentQuery{Page: 1, PerPage: 6})
+	posts, _, _ := s.db(r).AdminPosts(store.PostQuery{Page: 1, PerPage: 5})
+	audits, _ := s.db(r).Audits(store.AuditQuery{Page: 1, PerPage: 8})
 	var dbSize int64
-	if fi, err := statFile(s.DB.Path); err == nil {
+	if fi, err := statFile(s.db(r).Path); err == nil {
 		dbSize = fi
 	}
 	files, cacheSize := s.cache.Stats()
@@ -210,7 +210,7 @@ func statFile(path string) (int64, error) {
 
 // adminSecurity 安全设置概览。
 func (s *Server) adminSecurity(w http.ResponseWriter, r *http.Request) {
-	user, err := s.DB.User()
+	user, err := s.db(r).User()
 	if err != nil {
 		failJSON(w, http.StatusInternalServerError, "账号读取失败")
 		return
@@ -232,7 +232,7 @@ func (s *Server) adminPassword(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &in) {
 		return
 	}
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	if user == nil || !auth.VerifyPassword(user.PasswordHash, in.Current) {
 		failJSON(w, http.StatusBadRequest, "当前密码不正确")
 		return
@@ -246,14 +246,14 @@ func (s *Server) adminPassword(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "密码加密失败")
 		return
 	}
-	if err := s.DB.UpdatePassword(hash); err != nil {
+	if err := s.db(r).UpdatePassword(hash); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
 	// 改密后吊销全部会话，防止已泄露的会话继续生效
-	s.DB.DeleteAllSessions()
+	s.db(r).DeleteAllSessions()
 	s.clearSessionCookie(w, r)
-	s.DB.AddAudit(user.Username, "password_change", "user", user.ID, "修改密码", clientIP(r))
+	s.db(r).AddAudit(user.Username, "password_change", "user", user.ID, "修改密码", clientIP(r))
 	okJSON(w, map[string]any{"message": "密码已更新，请重新登录"})
 }
 
@@ -266,7 +266,7 @@ func (s *Server) adminUsername(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &in) {
 		return
 	}
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	if user == nil || !auth.VerifyPassword(user.PasswordHash, in.Password) {
 		failJSON(w, http.StatusBadRequest, "密码不正确")
 		return
@@ -276,23 +276,23 @@ func (s *Server) adminUsername(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "用户名长度需为 2-32 字")
 		return
 	}
-	if err := s.DB.UpdateUsername(name); err != nil {
+	if err := s.db(r).UpdateUsername(name); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
-	s.DB.AddAudit(name, "username_change", "user", user.ID, "修改用户名", clientIP(r))
+	s.db(r).AddAudit(name, "username_change", "user", user.ID, "修改用户名", clientIP(r))
 	okJSON(w, map[string]any{"message": "用户名已更新"})
 }
 
 // adminTOTPSetup 生成 TOTP 密钥。
 func (s *Server) adminTOTPSetup(w http.ResponseWriter, r *http.Request) {
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	if user == nil {
 		failJSON(w, http.StatusInternalServerError, "账号异常")
 		return
 	}
 	secret := auth.NewTOTPSecret()
-	uri := auth.TOTPURI(secret, user.Username, s.siteInfo().Name)
+	uri := auth.TOTPURI(secret, user.Username, s.siteInfoFrom(s.cfg(r)).Name)
 	okJSON(w, map[string]any{"secret": secret, "uri": uri, "account": user.Username})
 }
 
@@ -310,13 +310,13 @@ func (s *Server) adminTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	codes, hashed := auth.GenerateRecoveryCodes(8)
-	if err := s.DB.UpdateTOTP(in.Secret, true, hashed); err != nil {
+	if err := s.db(r).UpdateTOTP(in.Secret, true, hashed); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	if user != nil {
-		s.DB.AddAudit(user.Username, "totp_enable", "user", user.ID, "启用双因子", clientIP(r))
+		s.db(r).AddAudit(user.Username, "totp_enable", "user", user.ID, "启用双因子", clientIP(r))
 	}
 	okJSON(w, map[string]any{"recovery_codes": codes, "message": "双因子已启用"})
 }
@@ -329,19 +329,19 @@ func (s *Server) adminTOTPDisable(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &in) {
 		return
 	}
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	if user == nil || !auth.VerifyPassword(user.PasswordHash, in.Password) {
 		failJSON(w, http.StatusBadRequest, "密码不正确")
 		return
 	}
-	if err := s.DB.UpdateTOTP("", false, "[]"); err != nil {
+	if err := s.db(r).UpdateTOTP("", false, "[]"); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
 	// 关闭双因子后吊销全部会话，强制重新登录
-	s.DB.DeleteAllSessions()
+	s.db(r).DeleteAllSessions()
 	s.clearSessionCookie(w, r)
-	s.DB.AddAudit(user.Username, "totp_disable", "user", user.ID, "关闭双因子", clientIP(r))
+	s.db(r).AddAudit(user.Username, "totp_disable", "user", user.ID, "关闭双因子", clientIP(r))
 	okJSON(w, map[string]any{"message": "双因子已关闭，请重新登录"})
 }
 
@@ -353,17 +353,17 @@ func (s *Server) adminRecovery(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &in) {
 		return
 	}
-	user, _ := s.DB.User()
+	user, _ := s.db(r).User()
 	if user == nil || !auth.VerifyPassword(user.PasswordHash, in.Password) {
 		failJSON(w, http.StatusBadRequest, "密码不正确")
 		return
 	}
 	codes, hashed := auth.GenerateRecoveryCodes(8)
-	if err := s.DB.UpdateTOTP(user.TOTPSecret, user.TOTPEnabled, hashed); err != nil {
+	if err := s.db(r).UpdateTOTP(user.TOTPSecret, user.TOTPEnabled, hashed); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
-	s.DB.AddAudit(user.Username, "recovery_regenerate", "user", user.ID, "重新生成恢复码", clientIP(r))
+	s.db(r).AddAudit(user.Username, "recovery_regenerate", "user", user.ID, "重新生成恢复码", clientIP(r))
 	okJSON(w, map[string]any{"recovery_codes": codes})
 }
 

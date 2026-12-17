@@ -94,11 +94,11 @@ func aiTools() []ai.Tool {
 type aiToolRunner struct{ s *Server }
 
 func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	_ = ctx
-	cfg := r.s.DB.Settings()
+	db := r.s.DB.WithContext(ctx)
+	cfg := db.Settings()
 	switch name {
 	case "site_stats":
-		st := r.s.DB.Stats()
+		st := db.Stats()
 		return fmt.Sprintf("文章 %d 篇，分类 %d 个，标签 %d 个，已通过评论 %d 条，待审核评论 %d 条，项目 %d 个，友链 %d 个，瞬间 %d 条，总访问 %d，总字数 %d。",
 			st.Posts, st.Categories, st.Tags, st.Comments, st.Pending, st.Projects, st.Links, st.Moments, st.Views, st.Words), nil
 
@@ -113,7 +113,7 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 		if status == "all" {
 			status = ""
 		}
-		posts, total, err := r.s.DB.AdminPosts(store.PostQuery{Page: 1, PerPage: limit, Status: status})
+		posts, total, err := db.AdminPosts(store.PostQuery{Page: 1, PerPage: limit, Status: status})
 		if err != nil {
 			return "", fmt.Errorf("查询文章失败")
 		}
@@ -132,7 +132,7 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 			ID int64 `json:"id"`
 		}
 		_ = json.Unmarshal(raw, &in)
-		p, err := r.s.DB.PostByID(in.ID)
+		p, err := db.PostByID(in.ID)
 		if err != nil {
 			return "", fmt.Errorf("文章 #%d 不存在", in.ID)
 		}
@@ -150,7 +150,7 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 		if status == "" {
 			status = "pending"
 		}
-		comments, total := r.s.DB.AdminComments(store.AdminCommentQuery{Page: 1, PerPage: clampLimit(in.Limit, 10), Status: status})
+		comments, total := db.AdminComments(store.AdminCommentQuery{Page: 1, PerPage: clampLimit(in.Limit, 10), Status: status})
 		if len(comments) == 0 {
 			return "没有符合条件的评论。", nil
 		}
@@ -188,11 +188,11 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 			return "", err
 		}
 		p.Slug = r.s.uniquePostSlug(p.Slug, 0)
-		if err := r.s.DB.CreatePost(p); err != nil {
+		if err := db.CreatePost(p); err != nil {
 			return "", fmt.Errorf("保存文章失败")
 		}
 		r.s.afterPostChange("create", p)
-		r.s.DB.AddAudit("AI", "ai_create_post", "post", p.ID, "AI 创建文章："+p.Title, "")
+		db.AddAudit("AI", "ai_create_post", "post", p.ID, "AI 创建文章："+p.Title, "")
 		return fmt.Sprintf("已创建文章 #%d《%s》，当前状态 %s。", p.ID, p.Title, p.Status), nil
 
 	case "update_post":
@@ -207,7 +207,7 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 			Status  string `json:"status"`
 		}
 		_ = json.Unmarshal(raw, &in)
-		old, err := r.s.DB.PostByID(in.ID)
+		old, err := db.PostByID(in.ID)
 		if err != nil {
 			return "", fmt.Errorf("文章 #%d 不存在", in.ID)
 		}
@@ -236,11 +236,11 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 			return "", err
 		}
 		p.Slug = r.s.uniquePostSlug(p.Slug, old.ID)
-		if err := r.s.DB.UpdatePost(p); err != nil {
+		if err := db.UpdatePost(p); err != nil {
 			return "", fmt.Errorf("保存文章失败")
 		}
 		r.s.afterPostChange("update", p)
-		r.s.DB.AddAudit("AI", "ai_update_post", "post", p.ID, "AI 更新文章："+p.Title, "")
+		db.AddAudit("AI", "ai_update_post", "post", p.ID, "AI 更新文章："+p.Title, "")
 		return fmt.Sprintf("已更新文章 #%d《%s》，当前状态 %s。", p.ID, p.Title, p.Status), nil
 
 	case "set_comments_status":
@@ -258,11 +258,11 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 		if in.Status != "approved" && in.Status != "pending" && in.Status != "rejected" {
 			return "", fmt.Errorf("状态必须是 approved、pending 或 rejected")
 		}
-		if err := r.s.DB.SetCommentStatus(in.IDs, in.Status); err != nil {
+		if err := db.SetCommentStatus(in.IDs, in.Status); err != nil {
 			return "", fmt.Errorf("更新失败")
 		}
 		r.s.invalidateCommentIDs(in.IDs)
-		r.s.DB.AddAudit("AI", "ai_comment_status", "comment", in.IDs[0], fmt.Sprintf("AI 将 %d 条评论改为 %s", len(in.IDs), in.Status), "")
+		db.AddAudit("AI", "ai_comment_status", "comment", in.IDs[0], fmt.Sprintf("AI 将 %d 条评论改为 %s", len(in.IDs), in.Status), "")
 		return fmt.Sprintf("已把 %d 条评论设为 %s。", len(in.IDs), in.Status), nil
 
 	case "create_moment":
@@ -278,11 +278,11 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 			return "", fmt.Errorf("瞬间内容不能为空")
 		}
 		m := &store.Moment{Content: in.Content, Private: in.Private, Status: "published", CreatedAt: store.Now()}
-		if err := r.s.DB.SaveMoment(m); err != nil {
+		if err := db.SaveMoment(m); err != nil {
 			return "", fmt.Errorf("发布瞬间失败")
 		}
 		r.s.PurgeCache()
-		r.s.DB.AddAudit("AI", "ai_create_moment", "moment", m.ID, "AI 发布瞬间", "")
+		db.AddAudit("AI", "ai_create_moment", "moment", m.ID, "AI 发布瞬间", "")
 		return fmt.Sprintf("已发布瞬间 #%d。", m.ID), nil
 
 	case "create_category":
@@ -297,17 +297,17 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 		if name == "" {
 			return "", fmt.Errorf("分类名称不能为空")
 		}
-		for _, c := range r.s.DB.Categories() {
+		for _, c := range db.Categories() {
 			if c.Name == name {
 				return fmt.Sprintf("分类「%s」已存在（id %d）。", c.Name, c.ID), nil
 			}
 		}
 		c := &store.Category{Name: name, Slug: r.s.uniqueCategorySlug(name)}
-		if err := r.s.DB.SaveCategory(c); err != nil {
+		if err := db.SaveCategory(c); err != nil {
 			return "", fmt.Errorf("创建分类失败")
 		}
 		r.s.PurgeCache()
-		r.s.DB.AddAudit("AI", "ai_create_category", "category", c.ID, "AI 创建分类："+c.Name, "")
+		db.AddAudit("AI", "ai_create_category", "category", c.ID, "AI 创建分类："+c.Name, "")
 		return fmt.Sprintf("已创建分类「%s」（id %d，slug %s）。", c.Name, c.ID, c.Slug), nil
 	}
 	return "", fmt.Errorf("未知工具：%s", name)

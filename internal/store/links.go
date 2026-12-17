@@ -76,7 +76,7 @@ func (db *DB) SaveProject(p *Project) error {
 		p.CreatedAt = Now()
 	}
 	if p.ID == 0 {
-		res, err := db.sql.Exec(`INSERT INTO projects(name,description,url,stars,language,languages,topics,
+		res, err := db.sql.ExecContext(db.context(), `INSERT INTO projects(name,description,url,stars,language,languages,topics,
 			sort_order,featured,github_repo,custom_name,readme_html,readme_fetched_at,pushed_at,created_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			p.Name, p.Description, p.URL, p.Stars, p.Language, string(langs), string(topics),
@@ -88,7 +88,7 @@ func (db *DB) SaveProject(p *Project) error {
 		p.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := db.sql.Exec(`UPDATE projects SET name=?,description=?,url=?,stars=?,language=?,languages=?,topics=?,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE projects SET name=?,description=?,url=?,stars=?,language=?,languages=?,topics=?,
 		sort_order=?,featured=?,github_repo=?,custom_name=?,readme_html=?,readme_fetched_at=?,pushed_at=? WHERE id=?`,
 		p.Name, p.Description, p.URL, p.Stars, p.Language, string(langs), string(topics),
 		p.SortOrder, boolInt(p.Featured), p.GitHubRepo, boolInt(p.CustomName),
@@ -98,15 +98,15 @@ func (db *DB) SaveProject(p *Project) error {
 
 // DeleteProject 删除项目，并级联清理其评论。
 func (db *DB) DeleteProject(id int64) error {
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`DELETE FROM comments WHERE project_id=?`, id); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM comments WHERE project_id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, id); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM projects WHERE id=?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -147,11 +147,6 @@ func (db *DB) AdminLinks(status string) []Link {
 	return queryList(db, `SELECT `+linkColumns+` FROM links ORDER BY status ASC, sort_order ASC, id DESC`, scanLink)
 }
 
-// LinkByID 查询友链。
-func (db *DB) LinkByID(id int64) (*Link, error) {
-	return queryOne(db, `SELECT `+linkColumns+` FROM links WHERE id=?`, scanLink, id)
-}
-
 // SaveLink 新建或更新友链。
 func (db *DB) SaveLink(l *Link) error {
 	if l.CreatedAt == "" {
@@ -161,7 +156,7 @@ func (db *DB) SaveLink(l *Link) error {
 		l.Status = "pending"
 	}
 	if l.ID == 0 {
-		res, err := db.sql.Exec(`INSERT INTO links(name,url,description,avatar,sort_order,status,email,
+		res, err := db.sql.ExecContext(db.context(), `INSERT INTO links(name,url,description,avatar,sort_order,status,email,
 			backlink_url,ip_text,created_at)
 			VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			l.Name, l.URL, l.Description, l.Avatar, l.SortOrder, l.Status, l.Email,
@@ -172,7 +167,7 @@ func (db *DB) SaveLink(l *Link) error {
 		l.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := db.sql.Exec(`UPDATE links SET name=?,url=?,description=?,avatar=?,sort_order=?,status=?,email=?,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE links SET name=?,url=?,description=?,avatar=?,sort_order=?,status=?,email=?,
 		backlink_url=? WHERE id=?`, l.Name, l.URL, l.Description, l.Avatar, l.SortOrder, l.Status,
 		l.Email, l.BacklinkURL, l.ID)
 	return err
@@ -184,13 +179,13 @@ func (db *DB) SetLinkStatus(ids []int64, status string) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE links SET status=? WHERE id IN (`+ph+`)`, append([]any{status}, args...)...)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE links SET status=? WHERE id IN (`+ph+`)`, append([]any{status}, args...)...)
 	return err
 }
 
 // DeleteLink 删除友链。
 func (db *DB) DeleteLink(id int64) error {
-	_, err := db.sql.Exec(`DELETE FROM links WHERE id=?`, id)
+	_, err := db.sql.ExecContext(db.context(), `DELETE FROM links WHERE id=?`, id)
 	return err
 }
 
@@ -223,7 +218,7 @@ func (db *DB) SaveLinkRemoval(l *LinkRemoval) error {
 		l.CreatedAt = Now()
 	}
 	if l.ID == 0 {
-		res, err := db.sql.Exec(`INSERT INTO link_removals(name,url,reason,archive_url,removed_at,created_at)
+		res, err := db.sql.ExecContext(db.context(), `INSERT INTO link_removals(name,url,reason,archive_url,removed_at,created_at)
 			VALUES(?,?,?,?,?,?)`, l.Name, l.URL, l.Reason, l.ArchiveURL, l.RemovedAt, l.CreatedAt)
 		if err != nil {
 			return err
@@ -231,13 +226,13 @@ func (db *DB) SaveLinkRemoval(l *LinkRemoval) error {
 		l.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := db.sql.Exec(`UPDATE link_removals SET name=?,url=?,reason=?,archive_url=?,removed_at=? WHERE id=?`,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE link_removals SET name=?,url=?,reason=?,archive_url=?,removed_at=? WHERE id=?`,
 		l.Name, l.URL, l.Reason, l.ArchiveURL, l.RemovedAt, l.ID)
 	return err
 }
 
 // DeleteLinkRemoval 删除已解除友链记录。
 func (db *DB) DeleteLinkRemoval(id int64) error {
-	_, err := db.sql.Exec(`DELETE FROM link_removals WHERE id=?`, id)
+	_, err := db.sql.ExecContext(db.context(), `DELETE FROM link_removals WHERE id=?`, id)
 	return err
 }

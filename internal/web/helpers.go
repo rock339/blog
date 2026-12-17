@@ -23,7 +23,18 @@ const (
 	ctxUser     = ctxKey("user")
 	ctxStart    = ctxKey("start")
 	ctxSettings = ctxKey("settings")
+	ctxDB       = ctxKey("db")
 )
+
+// db 返回绑定当前请求 context 的数据库句柄，使慢查询可随请求取消；无请求场景回退全局 DB。
+func (s *Server) db(r *http.Request) *store.DB {
+	if r != nil {
+		if v, ok := r.Context().Value(ctxDB).(*store.DB); ok && v != nil {
+			return v
+		}
+	}
+	return s.DB
+}
 
 const (
 	cookieSession = "qv_session"
@@ -230,7 +241,7 @@ func (s *Server) currentSession(r *http.Request) *store.Session {
 	if err != nil || c.Value == "" {
 		return nil
 	}
-	sess, err := s.DB.Session(util.HashString(c.Value))
+	sess, err := s.db(r).Session(util.HashString(c.Value))
 	if err != nil {
 		return nil
 	}
@@ -281,11 +292,29 @@ func (s *Server) siteURL() string {
 	return util.SiteURL(s.DB.Setting("site_url"))
 }
 
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return "https"
+	}
+	return "http"
+}
+
 // withSettings 在每个请求入口取一次设置快照，保证同一请求内读到的配置一致，
-// 也避免中间件与页面渲染重复读取设置。
+// 也避免中间件与页面渲染重复读取设置。site_url 未配置时按当前请求推导绝对地址，
+// 避免 canonical / sitemap / RSS 指向 localhost。
 func (s *Server) withSettings(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), ctxSettings, s.DB.Settings())
+		cfg := s.DB.Settings()
+		if strings.TrimSpace(cfg["site_url"]) == "" && r.Host != "" {
+			cloned := make(map[string]string, len(cfg)+1)
+			for k, v := range cfg {
+				cloned[k] = v
+			}
+			cloned["site_url"] = requestScheme(r) + "://" + r.Host
+			cfg = cloned
+		}
+		ctx := context.WithValue(r.Context(), ctxSettings, cfg)
+		ctx = context.WithValue(ctx, ctxDB, s.DB.WithContext(r.Context()))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

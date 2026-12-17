@@ -134,7 +134,7 @@ func (s *Service) complete(ctx context.Context, system, user string, maxTokens i
 	}
 	if limit := intValue(cfg["ai_daily_limit"], 300); limit > 0 {
 		var used int
-		_ = s.db.SQL().QueryRow(`SELECT COUNT(*) FROM ai_logs WHERE date(created_at)=date('now','localtime')`).Scan(&used)
+		_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_logs WHERE date(created_at)=date('now','localtime')`).Scan(&used)
 		if used >= limit {
 			return "", fmt.Errorf("今日 AI 调用已达上限（%d 次）", limit)
 		}
@@ -204,7 +204,7 @@ func (s *Service) Chat(ctx context.Context, messages []Message, tools []Tool, ru
 	}
 	if limit := intValue(cfg["ai_daily_limit"], 300); limit > 0 {
 		var used int
-		_ = s.db.SQL().QueryRow(`SELECT COUNT(*) FROM ai_logs WHERE date(created_at)=date('now','localtime')`).Scan(&used)
+		_ = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_logs WHERE date(created_at)=date('now','localtime')`).Scan(&used)
 		if used >= limit {
 			return nil, fmt.Errorf("今日 AI 调用已达上限（%d 次）", limit)
 		}

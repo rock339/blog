@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +53,10 @@ type Server struct {
 	views        viewCounter
 	viewsDone    chan struct{}
 	staticGz     sync.Map // 静态资源预压缩缓存：路径 -> []byte
+	staticHashes sync.Map // 静态资源内容指纹：路径 -> string
+	logCount     atomic.Uint64
+	adminHead    []byte
+	adminTail    []byte
 
 	quoteBank atomic.Value // []Quote，baseData 刷新，页脚随机一言读取
 }
@@ -70,8 +76,8 @@ func New(db *store.DB, assets fs.FS, engine *render.Engine, cfg Config) *Server 
 	dataDir := cfg.DataDir
 	uploadDir := filepath.Join(dataDir, "uploads")
 	cacheDir := filepath.Join(dataDir, "cache")
-	_ = os.MkdirAll(uploadDir, 0o755)
-	_ = os.MkdirAll(cacheDir, 0o755)
+	_ = os.MkdirAll(uploadDir, 0o750)
+	_ = os.MkdirAll(cacheDir, 0o750)
 	version := cfg.Version
 	if version == "" {
 		version = "1.0.0"
@@ -92,6 +98,11 @@ func New(db *store.DB, assets fs.FS, engine *render.Engine, cfg Config) *Server 
 	s.OSS = oss.New(db, uploadDir)
 	s.Mail = notify.NewMailer(db)
 	s.cache.Configure(db.Setting("cache_enabled") == "1", db.Setting("cache_disk") == "1")
+	if raw, err := fs.ReadFile(assets, "admin/index.html"); err == nil {
+		if parts := bytes.SplitN(raw, []byte("<!--APP_CONFIG-->"), 2); len(parts) == 2 {
+			s.adminHead, s.adminTail = parts[0], parts[1]
+		}
+	}
 	return s
 }
 
@@ -145,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /about", s.aboutPage)
 	mux.HandleFunc("GET /privacy-policy", s.privacyPage)
 	mux.HandleFunc("GET /unsubscribe", s.unsubscribePage)
+	mux.HandleFunc("POST /unsubscribe", s.unsubscribeConfirm)
 	mux.HandleFunc("GET /stats", s.statsPage)
 	mux.HandleFunc("GET /feed.xml", s.feedXML)
 	mux.HandleFunc("GET /atom.xml", s.feedAtom)
@@ -264,7 +276,7 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.DB.SQL().PingContext(ctx); err != nil {
+	if err := s.db(r).SQL().PingContext(ctx); err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, "db unavailable")
 		return
@@ -304,15 +316,28 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	hash := s.staticHash(sub, p)
 	if staticCompressible(p) {
 		addVary(w.Header(), "Accept-Encoding")
 		if acceptsGzip(r) {
 			if gz, ok := s.staticGzip(sub, p); ok {
+				etag := `"` + hash + `-gzip"`
+				w.Header().Set("ETag", etag)
 				w.Header().Set("Content-Encoding", "gzip")
+				if etagMatches(r, etag) {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
 				http.ServeContent(w, r, filepath.Base(p), stat.ModTime(), bytes.NewReader(gz))
 				return
 			}
 		}
+	}
+	etag := `"` + hash + `"`
+	w.Header().Set("ETag", etag)
+	if etagMatches(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	http.ServeContent(w, r, filepath.Base(p), stat.ModTime(), f.(io.ReadSeeker))
 }
@@ -323,6 +348,36 @@ func staticCompressible(p string) bool {
 		return true
 	}
 	return false
+}
+
+func etagMatches(r *http.Request, etag string) bool {
+	inm := r.Header.Get("If-None-Match")
+	if inm == "" {
+		return false
+	}
+	for _, part := range strings.Split(inm, ",") {
+		part = strings.TrimSpace(part)
+		if part == "*" || part == etag || strings.TrimPrefix(part, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// staticHash 计算静态资源内容指纹并缓存，用于 ETag 与 304 复用。
+func (s *Server) staticHash(sub fs.FS, p string) string {
+	if v, ok := s.staticHashes.Load(p); ok {
+		return v.(string)
+	}
+	raw, err := fs.ReadFile(sub, p)
+	if err != nil {
+		return "0"
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(raw)
+	v := strconv.FormatUint(h.Sum64(), 36)
+	s.staticHashes.Store(p, v)
+	return v
 }
 
 // staticGzip 首次请求时压缩并缓存静态资源，后续请求直接复用。
@@ -375,8 +430,7 @@ func (s *Server) favicon(w http.ResponseWriter, r *http.Request) {
 
 // adminIndex 后台 SPA 入口。
 func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request) {
-	data, err := fs.ReadFile(s.Assets, "admin/index.html")
-	if err != nil {
+	if len(s.adminHead) == 0 && len(s.adminTail) == 0 {
 		http.Error(w, "admin ui missing", http.StatusInternalServerError)
 		return
 	}
@@ -386,16 +440,19 @@ func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request) {
 		Base    string `json:"base"`
 		Version string `json:"version"`
 		Title   string `json:"title"`
-	}{"/" + s.AdminPath, s.Version, s.siteInfo().Name})
+	}{"/" + s.AdminPath, s.Version, s.siteInfoFrom(s.cfg(r)).Name})
 	if err != nil {
 		http.Error(w, "admin config error", http.StatusInternalServerError)
 		return
 	}
-	cfg := `<script>window.__BLOG__=` + string(boot) + `;</script>`
-	html := strings.Replace(string(data), "<!--APP_CONFIG-->", cfg, 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = io.WriteString(w, html)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(s.adminHead)
+	_, _ = io.WriteString(w, `<script>window.__BLOG__=`)
+	_, _ = w.Write(boot)
+	_, _ = io.WriteString(w, `;</script>`)
+	_, _ = w.Write(s.adminTail)
 }
 
 func (s *Server) adminAsset(w http.ResponseWriter, r *http.Request) {
@@ -467,7 +524,11 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 // httpsRedirectTarget 基于已配置的站点地址生成 HTTPS 跳转目标。
 // 不使用请求的 Host 头，避免反代/恶意 Host 造成开放重定向。
 func (s *Server) httpsRedirectTarget(r *http.Request) string {
-	u, err := url.Parse(s.siteInfo().URL)
+	raw := strings.TrimSpace(s.db(r).Setting("site_url"))
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return ""
 	}
@@ -586,13 +647,46 @@ func (g *gzipWriter) Close() {
 	}
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// logRequests 记录访问日志：仅记录错误、写请求、慢请求与 0.1% 抽样正常请求，
+// 不记录查询串与完整 UA，避免高并发写日志与隐私/磁盘放大。
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		r = r.WithContext(context.WithValue(r.Context(), ctxStart, start))
-		next.ServeHTTP(w, r)
-		if !strings.HasPrefix(r.URL.Path, "/static/") && !strings.HasPrefix(r.URL.Path, "/uploads/") {
-			log.Printf("%s %s %s %s", r.Method, r.URL.RequestURI(), time.Since(start).Round(time.Millisecond), r.UserAgent())
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		if strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/uploads/") {
+			return
+		}
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		elapsed := time.Since(start)
+		n := s.logCount.Add(1)
+		if status >= 400 || r.Method != http.MethodGet || elapsed >= 100*time.Millisecond || n%1000 == 1 {
+			log.Printf("%s %s %d %s", r.Method, r.URL.Path, status, elapsed.Round(time.Millisecond))
 		}
 	})
 }

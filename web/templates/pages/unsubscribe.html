@@ -14,6 +14,13 @@
         <span>{{if .UnsubOK}}退订成功{{else}}退订结果{{end}}</span>
       </div>
       <p class="{{if .UnsubOK}}muted{{end}}">{{.UnsubMsg}}</p>
+      {{if .UnsubReady}}
+      <form method="post" action="/unsubscribe" style="margin-top:var(--ds-space-4)">
+        <input type="hidden" name="id" value="{{.UnsubID}}">
+        <input type="hidden" name="token" value="{{.UnsubToken}}">
+        <button class="btn btn-primary" type="submit">确认退订</button>
+      </form>
+      {{end}}
       <p style="margin-top:var(--ds-space-4)"><a class="btn btn-primary" href="/">返回首页</a></p>
     </section>
   </div>

@@ -40,8 +40,6 @@ var (
 	admonOpenRe    = regexp.MustCompile(`^[ \t]{0,3}:::[ \t]*([A-Za-z][\w-]*)(?:\[(.*?)\])?[ \t]*$`)
 	admonCloseRe   = regexp.MustCompile(`^[ \t]{0,3}:::[ \t]*$`)
 	imgSrcRe       = regexp.MustCompile(`src="([^"]+)"`)
-	plainScriptRe  = regexp.MustCompile(`(?s)<script.*?</script>`)
-	plainStyleRe   = regexp.MustCompile(`(?s)<style.*?</style>`)
 )
 
 func newMarkdown(breaks bool) goldmark.Markdown {
@@ -172,11 +170,9 @@ func replaceEmbeds(src string, fn EmbedFunc) string {
 
 // Result 渲染结果。
 type Result struct {
-	HTML      string
-	TOC       []TOCItem
-	FirstImg  string
-	PlainText string
-	Headings  int
+	HTML     string
+	TOC      []TOCItem
+	FirstImg string
 }
 
 // Render 渲染 Markdown。
@@ -271,15 +267,6 @@ func extractTOC(html string) []TOCItem {
 func htmlUnescape(s string) string {
 	r := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ")
 	return r.Replace(s)
-}
-
-// Plain 将 HTML 转为纯文本。
-func Plain(html string) string {
-	s := plainScriptRe.ReplaceAllString(html, " ")
-	s = plainStyleRe.ReplaceAllString(s, " ")
-	s = tagRe.ReplaceAllString(s, " ")
-	s = htmlUnescape(s)
-	return strings.Join(strings.Fields(s), " ")
 }
 
 // ExtractImages 提取正文中的图片地址（去重）。

@@ -1,7 +1,6 @@
 package render
 
 import (
-	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"html"
@@ -76,11 +75,6 @@ func New(fsys fs.FS) (*Engine, error) {
 			}
 			return fmt.Sprintf("%s:%spx;", name, v)
 		},
-		"safeAttr": func(s string) template.HTMLAttr { return template.HTMLAttr(s) },
-		"json": func(v any) template.JS {
-			b, _ := json.Marshal(v)
-			return template.JS(b)
-		},
 		"date": func(s, layout string) string {
 			if layout == "" {
 				layout = "2006-01-02"
@@ -92,41 +86,15 @@ func New(fsys fs.FS) (*Engine, error) {
 			return len([]rune(util.PlainText(s)))
 		},
 		"relTime": util.RelativeTime,
-		"unixRel": func(f float64) string {
-			if f <= 0 {
-				return ""
-			}
-			return util.RelativeTime(time.Unix(int64(f), 0).Format("2006-01-02 15:04:05"))
-		},
-		"unixDate": func(f float64) string {
-			if f <= 0 {
-				return ""
-			}
-			return time.Unix(int64(f), 0).Format("2006-01-02")
-		},
-		"year":  func(s string) string { return util.YearOf(s) },
-		"trunc": util.Truncate,
-		"add":   func(a, b int) int { return a + b },
-		"sub":   func(a, b int) int { return a - b },
-		"seq": func(n int) []int {
-			out := make([]int, n)
-			for i := range out {
-				out[i] = i + 1
-			}
-			return out
-		},
-		"join":      strings.Join,
-		"lower":     strings.ToLower,
-		"upper":     strings.ToUpper,
-		"contains":  strings.Contains,
-		"hasPrefix": strings.HasPrefix,
+		"trunc":   util.Truncate,
+		"add":     func(a, b int) int { return a + b },
+		"sub":     func(a, b int) int { return a - b },
 		"default": func(def, v string) string {
 			if strings.TrimSpace(v) == "" {
 				return def
 			}
 			return v
 		},
-		"queryEscape": func(s string) string { return template.URLQueryEscaper(s) },
 		"asset": func(p string) string {
 			p = strings.TrimPrefix(p, "/")
 			return "/static/" + p + "?v=" + assetVersion(p)
@@ -146,23 +114,13 @@ func New(fsys fs.FS) (*Engine, error) {
 			}
 			return "/static/img/avatar.svg"
 		},
-		"percent":   func(f float64) string { return fmt.Sprintf("%.0f%%", f) },
-		"slug":      util.Slugify,
-		"pageRange": util.PageRange,
+		"percent": func(f float64) string { return fmt.Sprintf("%.0f%%", f) },
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(values); i += 2 {
 				m[fmt.Sprint(values[i])] = values[i+1]
 			}
 			return m
-		},
-		"list": func(values ...any) []any { return values },
-		"eqs":  func(a, b string) bool { return a == b },
-		"int": func(v any) int {
-			if n, ok := v.(int); ok {
-				return n
-			}
-			return 0
 		},
 		"commentHTML": func(s string) template.HTML {
 			esc := html.EscapeString(s)

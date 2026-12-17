@@ -61,12 +61,13 @@ func (s *Server) githubGet(ctx context.Context, path string, accept string) ([]b
 }
 
 // syncGitHubProjects 同步 GitHub 仓库。
-func (s *Server) syncGitHubProjects(id int64) (string, error) {
+func (s *Server) syncGitHubProjects(parent context.Context, id int64) (string, error) {
 	cfg := s.DB.Settings()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 	defer cancel()
+	db := s.DB.WithContext(ctx)
 	if id > 0 {
-		p, err := s.DB.ProjectByID(id)
+		p, err := db.ProjectByID(id)
 		if err != nil {
 			return "", fmt.Errorf("项目不存在")
 		}
@@ -91,7 +92,7 @@ func (s *Server) syncGitHubProjects(id int64) (string, error) {
 		return "", err
 	}
 	existing := map[string]store.Project{}
-	for _, p := range s.DB.Projects() {
+	for _, p := range db.Projects() {
 		if p.GitHubRepo != "" {
 			existing[strings.ToLower(p.GitHubRepo)] = p
 		}
@@ -107,7 +108,7 @@ func (s *Server) syncGitHubProjects(id int64) (string, error) {
 			p = store.Project{GitHubRepo: repo.FullName}
 		}
 		applyRepo(&p, repo)
-		if err := s.DB.SaveProject(&p); err != nil {
+		if err := db.SaveProject(&p); err != nil {
 			continue
 		}
 		if readmeBudget > 0 {
@@ -145,7 +146,7 @@ func (s *Server) syncOneRepo(ctx context.Context, repo string, p *store.Project)
 		return err
 	}
 	applyRepo(p, r)
-	if err := s.DB.SaveProject(p); err != nil {
+	if err := s.DB.WithContext(ctx).SaveProject(p); err != nil {
 		return err
 	}
 	return s.syncReadme(ctx, p)
@@ -182,7 +183,7 @@ func (s *Server) syncReadme(ctx context.Context, p *store.Project) error {
 	res := s.renderMarkdown(content)
 	p.ReadmeHTML = res.HTML
 	p.ReadmeFetchedAt = store.Now()
-	return s.DB.SaveProject(p)
+	return s.DB.WithContext(ctx).SaveProject(p)
 }
 
 func (s *Server) localizeReadmeImages(ctx context.Context, repo, content string) string {
@@ -193,7 +194,7 @@ func (s *Server) localizeReadmeImages(ctx context.Context, repo, content string)
 	ownerRepo := strings.SplitN(repo, "/", 2)
 	branch := "HEAD"
 	dir := filepath.Join(s.UploadDir, "projects", strings.ReplaceAll(repo, "/", "_"))
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o750)
 	prefix := "/uploads/projects/" + strings.ReplaceAll(repo, "/", "_") + "/"
 	replacements := map[string]string{}
 	budget := 12

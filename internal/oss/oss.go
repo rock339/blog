@@ -2,6 +2,7 @@ package oss
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -77,14 +78,32 @@ func (s *Service) Upload(localPath, key string) error {
 	if !s.Enabled() {
 		return fmt.Errorf("对象存储未启用")
 	}
-	data, err := os.ReadFile(localPath)
+	return s.uploadFile(localPath, s.objectKey(key))
+}
+
+// uploadFile 流式计算哈希并上传，避免把整个文件读入内存。
+func (s *Service) uploadFile(localPath, objectKey string) error {
+	f, err := os.Open(localPath)
 	if err != nil {
 		return err
 	}
-	if err := s.put(s.objectKey(key), data, contentType(localPath)); err != nil {
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
 		return err
 	}
-	s.db.AddOSSObject(s.objectKey(key), int64(len(data)))
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	payloadHash := hex.EncodeToString(h.Sum(nil))
+	if err := s.putReader(objectKey, f, st.Size(), payloadHash, contentType(localPath)); err != nil {
+		return err
+	}
+	s.db.AddOSSObject(objectKey, st.Size())
 	return nil
 }
 
@@ -110,16 +129,14 @@ func (s *Service) Migrate() (int, error) {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		rel, _ := filepath.Rel(s.uploadDir, path)
-		data, err := os.ReadFile(path)
+		rel, err := filepath.Rel(s.uploadDir, path)
 		if err != nil {
 			return nil
 		}
 		key := filepath.ToSlash(rel)
-		if err := s.put(s.objectKey(key), data, contentType(path)); err != nil {
+		if err := s.uploadFile(path, s.objectKey(key)); err != nil {
 			return nil
 		}
-		s.db.AddOSSObject(s.objectKey(key), int64(len(data)))
 		count++
 		return nil
 	})
@@ -155,7 +172,12 @@ func contentType(path string) string {
 }
 
 func (s *Service) put(key string, data []byte, ctype string) error {
-	req, err := s.signedRequest(http.MethodPut, key, data, ctype)
+	sum := sha256.Sum256(data)
+	return s.putReader(key, bytes.NewReader(data), int64(len(data)), hex.EncodeToString(sum[:]), ctype)
+}
+
+func (s *Service) putReader(key string, body io.Reader, size int64, payloadHash, ctype string) error {
+	req, err := s.signedRequest(http.MethodPut, key, body, size, payloadHash, ctype)
 	if err != nil {
 		return err
 	}
@@ -172,7 +194,7 @@ func (s *Service) put(key string, data []byte, ctype string) error {
 }
 
 func (s *Service) delete(key string) error {
-	req, err := s.signedRequest(http.MethodDelete, key, nil, "")
+	req, err := s.signedRequest(http.MethodDelete, key, nil, 0, sha256Hex(""), "")
 	if err != nil {
 		return err
 	}
@@ -187,7 +209,7 @@ func (s *Service) delete(key string) error {
 	return nil
 }
 
-func (s *Service) signedRequest(method, key string, body []byte, ctype string) (*http.Request, error) {
+func (s *Service) signedRequest(method, key string, body io.Reader, size int64, payloadHash, ctype string) (*http.Request, error) {
 	c := s.config()
 	u, err := url.Parse(c.Endpoint)
 	if err != nil {
@@ -205,19 +227,16 @@ func (s *Service) signedRequest(method, key string, body []byte, ctype string) (
 		path = strings.TrimSuffix(u.Path, "/") + path
 	}
 	endpoint := u.Scheme + "://" + host + path
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequest(method, endpoint, reader)
+	req, err := http.NewRequestWithContext(context.Background(), method, endpoint, body)
 	if err != nil {
 		return nil, err
+	}
+	if size > 0 {
+		req.ContentLength = size
 	}
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
-	sum := sha256.Sum256(body)
-	payloadHash := hex.EncodeToString(sum[:])
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")

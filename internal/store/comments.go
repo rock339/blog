@@ -137,7 +137,7 @@ func (db *DB) AdminComments(q AdminCommentQuery) ([]*Comment, int) {
 	}
 	where := strings.Join(conds, " AND ")
 	var total int
-	if err := db.sql.QueryRow(`SELECT COUNT(*) FROM comments c WHERE `+where, args...).Scan(&total); err != nil {
+	if err := db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments c WHERE `+where, args...).Scan(&total); err != nil {
 		return []*Comment{}, 0
 	}
 	list := pointers(queryList(db, `SELECT `+commentColumns+commentJoin+` WHERE `+where+`
@@ -179,7 +179,7 @@ func (db *DB) CreateComment(c *Comment) error {
 	if c.PostID > 0 {
 		post = c.PostID
 	}
-	res, err := db.sql.Exec(`INSERT INTO comments(post_id,moment_id,project_id,parent_id,author,email,email_hash,
+	res, err := db.sql.ExecContext(db.context(), `INSERT INTO comments(post_id,moment_id,project_id,parent_id,author,email,email_hash,
 		website,content,status,is_private,notify,ip_text,ip_location,user_agent,ua_label,is_ai,ai_state,ai_meta,
 		is_owner,is_picked,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		post, moment, project, c.ParentID, c.Author, c.Email, c.EmailHash, c.Website, c.Content, c.Status,
@@ -198,25 +198,25 @@ func (db *DB) SetCommentStatus(ids []int64, status string) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE comments SET status=? WHERE id IN (`+ph+`)`, append([]any{status}, args...)...)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE comments SET status=? WHERE id IN (`+ph+`)`, append([]any{status}, args...)...)
 	return err
 }
 
 // SetCommentNotify 开启 / 关闭该评论的回复邮件通知。
 func (db *DB) SetCommentNotify(id int64, notify bool) error {
-	_, err := db.sql.Exec(`UPDATE comments SET notify=? WHERE id=?`, boolInt(notify), id)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE comments SET notify=? WHERE id=?`, boolInt(notify), id)
 	return err
 }
 
 // SetCommentFlags 精选 / 私密。
 func (db *DB) SetCommentFlags(id int64, picked, private bool) error {
-	_, err := db.sql.Exec(`UPDATE comments SET is_picked=?, is_private=? WHERE id=?`, boolInt(picked), boolInt(private), id)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE comments SET is_picked=?, is_private=? WHERE id=?`, boolInt(picked), boolInt(private), id)
 	return err
 }
 
 // SetCommentAI 更新 AI 状态。
 func (db *DB) SetCommentAI(id int64, state, meta string) error {
-	_, err := db.sql.Exec(`UPDATE comments SET ai_state=?, ai_meta=? WHERE id=?`, state, meta, id)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE comments SET ai_state=?, ai_meta=? WHERE id=?`, state, meta, id)
 	return err
 }
 
@@ -226,7 +226,7 @@ func (db *DB) DeleteComments(ids []int64) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE comments SET deleted_at=? WHERE id IN (`+ph+`)`, append([]any{Now()}, args...)...)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE comments SET deleted_at=? WHERE id IN (`+ph+`)`, append([]any{Now()}, args...)...)
 	return err
 }
 
@@ -243,7 +243,7 @@ type CommentIdentity struct {
 
 // IdentityByHash 查询身份。
 func (db *DB) IdentityByHash(hash string) *CommentIdentity {
-	row := db.sql.QueryRow(`SELECT i.email_hash,i.email,i.current_author,i.previous_author,i.first_seen_at,i.updated_at,
+	row := db.sql.QueryRowContext(db.context(), `SELECT i.email_hash,i.email,i.current_author,i.previous_author,i.first_seen_at,i.updated_at,
 		(SELECT COUNT(*) FROM comments c WHERE c.email_hash=i.email_hash AND c.deleted_at IS NULL)
 		FROM comment_identities i WHERE i.email_hash=?`, hash)
 	var ci CommentIdentity
@@ -259,7 +259,7 @@ func (db *DB) UpsertIdentity(hash, email, author string) {
 		return
 	}
 	now := Now()
-	_, _ = db.sql.Exec(`INSERT INTO comment_identities(email_hash,email,current_author,previous_author,first_seen_at,updated_at)
+	_, _ = db.sql.ExecContext(db.context(), `INSERT INTO comment_identities(email_hash,email,current_author,previous_author,first_seen_at,updated_at)
 		VALUES(?,?,?,'',?,?) ON CONFLICT(email_hash) DO UPDATE SET
 		email=excluded.email,
 		previous_author=CASE WHEN comment_identities.current_author <> excluded.current_author
@@ -279,10 +279,10 @@ type CommentStats struct {
 // CommentStats 统计。
 func (db *DB) CommentStats() CommentStats {
 	var s CommentStats
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE status='approved' AND deleted_at IS NULL`).Scan(&s.Approved)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE status='pending' AND deleted_at IS NULL`).Scan(&s.Pending)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL AND date(created_at)=date('now','localtime')`).Scan(&s.Today)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL`).Scan(&s.Total)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE status='approved' AND deleted_at IS NULL`).Scan(&s.Approved)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE status='pending' AND deleted_at IS NULL`).Scan(&s.Pending)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL AND date(created_at)=date('now','localtime')`).Scan(&s.Today)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL`).Scan(&s.Total)
 	return s
 }
 

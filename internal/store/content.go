@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"unicode/utf8"
 )
@@ -122,7 +123,7 @@ func (db *DB) queryPosts(where string, args []any, order string, page, perPage i
 func (db *DB) queryPostsCols(cols, where string, args []any, order string, page, perPage int) ([]Post, int, error) {
 	countSQL := `SELECT COUNT(*) FROM posts p LEFT JOIN categories c ON c.id=p.category_id WHERE ` + where
 	var total int
-	if err := db.sql.QueryRow(countSQL, args...).Scan(&total); err != nil {
+	if err := db.sql.QueryRowContext(db.context(), countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	if page < 1 {
@@ -134,7 +135,7 @@ func (db *DB) queryPostsCols(cols, where string, args []any, order string, page,
 	sqlText := `SELECT ` + cols + ` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
 		WHERE ` + where + ` ORDER BY ` + order + ` LIMIT ? OFFSET ?`
 	qArgs := append(append([]any{}, args...), perPage, (page-1)*perPage)
-	rows, err := db.sql.Query(sqlText, qArgs...)
+	rows, err := db.sql.QueryContext(db.context(), sqlText, qArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -264,7 +265,7 @@ func (db *DB) PostBySlug(slug string) (*Post, error) {
 // PostIDBySlug 只查询前台可见文章的 ID，供页面缓存命中时低成本记录浏览量。
 func (db *DB) PostIDBySlug(slug string) (int64, error) {
 	var id int64
-	err := db.sql.QueryRow(`SELECT id FROM posts
+	err := db.sql.QueryRowContext(db.context(), `SELECT id FROM posts
 		WHERE slug=? AND deleted_at IS NULL AND status IN ('published','hidden')`, slug).Scan(&id)
 	return id, err
 }
@@ -273,7 +274,7 @@ func (db *DB) PostIDBySlug(slug string) (int64, error) {
 // posts.slug 有全表 UNIQUE 约束，查重不能沿用只覆盖前台可见文章的条件。
 func (db *DB) PostSlugTaken(slug string, excludeID int64) bool {
 	var id int64
-	if err := db.sql.QueryRow(`SELECT id FROM posts WHERE slug=? LIMIT 1`, slug).Scan(&id); err != nil {
+	if err := db.sql.QueryRowContext(db.context(), `SELECT id FROM posts WHERE slug=? LIMIT 1`, slug).Scan(&id); err != nil {
 		// 无记录才表示可用；查询本身失败时按已占用处理，交给后续后缀重试。
 		return !errors.Is(err, sql.ErrNoRows)
 	}
@@ -298,7 +299,7 @@ func (db *DB) RelatedPosts(p *Post, limit int) []Post {
 	if limit <= 0 {
 		limit = 4
 	}
-	rows, err := db.sql.Query(`SELECT `+postColumns+` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
+	rows, err := db.sql.QueryContext(db.context(), `SELECT `+postColumns+` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
 		WHERE p.deleted_at IS NULL AND p.status='published' AND p.id <> ?
 		AND (p.category_id = ? OR EXISTS (SELECT 1 FROM json_each(p.tags) t WHERE t.value IN (SELECT value FROM json_each(?))))
 		ORDER BY p.is_featured DESC, p.created_at DESC LIMIT ?`,
@@ -314,6 +315,9 @@ func (db *DB) RelatedPosts(p *Post, limit int) []Post {
 			out = append(out, x)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		log.Printf("store: RelatedPosts rows: %v", err)
+	}
 	return out
 }
 
@@ -323,7 +327,7 @@ func (db *DB) CreatePost(p *Post) error {
 		p.CreatedAt = Now()
 	}
 	p.UpdatedAt = p.CreatedAt
-	res, err := db.sql.Exec(`INSERT INTO posts(title,slug,content,word_count,excerpt,tags,cover,read_time,views,status,
+	res, err := db.sql.ExecContext(db.context(), `INSERT INTO posts(title,slug,content,word_count,excerpt,tags,cover,read_time,views,status,
 		is_featured,allow_comment,category_id,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		p.Title, p.Slug, p.Content, utf8.RuneCountInString(p.Content), p.Excerpt, encodeTags(p.Tags), p.Cover, p.ReadTime, p.Views,
@@ -338,7 +342,7 @@ func (db *DB) CreatePost(p *Post) error {
 // UpdatePost 更新文章。
 func (db *DB) UpdatePost(p *Post) error {
 	p.UpdatedAt = Now()
-	_, err := db.sql.Exec(`UPDATE posts SET title=?,slug=?,content=?,word_count=?,excerpt=?,tags=?,cover=?,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE posts SET title=?,slug=?,content=?,word_count=?,excerpt=?,tags=?,cover=?,
 		read_time=?,status=?,is_featured=?,allow_comment=?,category_id=?,updated_at=? WHERE id=?`,
 		p.Title, p.Slug, p.Content, utf8.RuneCountInString(p.Content), p.Excerpt, encodeTags(p.Tags), p.Cover, p.ReadTime,
 		p.Status, boolInt(p.Featured), boolInt(p.AllowComment), nullInt(p.CategoryID), p.UpdatedAt, p.ID)
@@ -351,7 +355,7 @@ func (db *DB) SetPostsStatus(ids []int64, status string) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE posts SET status=?, updated_at=? WHERE id IN (`+ph+`)`,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE posts SET status=?, updated_at=? WHERE id IN (`+ph+`)`,
 		append([]any{status, Now()}, args...)...)
 	return err
 }
@@ -362,7 +366,7 @@ func (db *DB) SetPostsFeatured(ids []int64, featured bool) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE posts SET is_featured=? WHERE id IN (`+ph+`)`,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE posts SET is_featured=? WHERE id IN (`+ph+`)`,
 		append([]any{boolInt(featured)}, args...)...)
 	return err
 }
@@ -373,7 +377,7 @@ func (db *DB) TrashPosts(ids []int64) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE posts SET deleted_at=? WHERE id IN (`+ph+`)`, append([]any{Now()}, args...)...)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE posts SET deleted_at=? WHERE id IN (`+ph+`)`, append([]any{Now()}, args...)...)
 	return err
 }
 
@@ -383,7 +387,7 @@ func (db *DB) RestorePosts(ids []int64) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	_, err := db.sql.Exec(`UPDATE posts SET deleted_at=NULL WHERE id IN (`+ph+`)`, args...)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE posts SET deleted_at=NULL WHERE id IN (`+ph+`)`, args...)
 	return err
 }
 
@@ -393,23 +397,18 @@ func (db *DB) PurgePosts(ids []int64) error {
 		return nil
 	}
 	ph, args := whereIn(ids)
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`DELETE FROM comments WHERE post_id IN (`+ph+`)`, args...); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM comments WHERE post_id IN (`+ph+`)`, args...); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM posts WHERE id IN (`+ph+`)`, args...); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM posts WHERE id IN (`+ph+`)`, args...); err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-// IncrementViews 浏览计数。
-func (db *DB) IncrementViews(id int64) {
-	_, _ = db.sql.Exec(`UPDATE posts SET views=views+1 WHERE id=?`, id)
 }
 
 // AddPostViews 批量累加文章浏览量（单事务，一次刷入内存缓冲的计数）。
@@ -417,12 +416,12 @@ func (db *DB) AddPostViews(counts map[int64]int64) error {
 	if len(counts) == 0 {
 		return nil
 	}
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.Prepare(`UPDATE posts SET views=views+? WHERE id=?`)
+	stmt, err := tx.PrepareContext(db.context(), `UPDATE posts SET views=views+? WHERE id=?`)
 	if err != nil {
 		return err
 	}
@@ -431,7 +430,7 @@ func (db *DB) AddPostViews(counts map[int64]int64) error {
 		if n <= 0 {
 			continue
 		}
-		if _, err := stmt.Exec(n, id); err != nil {
+		if _, err := stmt.ExecContext(db.context(), n, id); err != nil {
 			return err
 		}
 	}
@@ -472,7 +471,7 @@ func (db *DB) SaveCategory(c *Category) error {
 		if c.CreatedAt == "" {
 			c.CreatedAt = Now()
 		}
-		res, err := db.sql.Exec(`INSERT INTO categories(name,slug,description,sort_order,created_at) VALUES(?,?,?,?,?)`,
+		res, err := db.sql.ExecContext(db.context(), `INSERT INTO categories(name,slug,description,sort_order,created_at) VALUES(?,?,?,?,?)`,
 			c.Name, c.Slug, c.Description, c.SortOrder, c.CreatedAt)
 		if err != nil {
 			return err
@@ -480,22 +479,22 @@ func (db *DB) SaveCategory(c *Category) error {
 		c.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := db.sql.Exec(`UPDATE categories SET name=?,slug=?,description=?,sort_order=? WHERE id=?`,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE categories SET name=?,slug=?,description=?,sort_order=? WHERE id=?`,
 		c.Name, c.Slug, c.Description, c.SortOrder, c.ID)
 	return err
 }
 
 // DeleteCategory 删除分类，文章分类置空。
 func (db *DB) DeleteCategory(id int64) error {
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`UPDATE posts SET category_id=NULL WHERE category_id=?`, id); err != nil {
+	if _, err := tx.ExecContext(db.context(), `UPDATE posts SET category_id=NULL WHERE category_id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM categories WHERE id=?`, id); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM categories WHERE id=?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -562,7 +561,7 @@ func (db *DB) Moments(page, perPage int, includePrivate bool) ([]Moment, int) {
 		where = "1=1"
 	}
 	var total int
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM moments m WHERE ` + where).Scan(&total)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM moments m WHERE `+where).Scan(&total)
 	list := queryList(db, `SELECT `+momentColumns+` FROM moments m WHERE `+where+`
 		ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`, scanMoment, pageArgs(page, perPage, 10)...)
 	return list, total
@@ -585,7 +584,7 @@ func (db *DB) SaveMoment(m *Moment) error {
 			m.CreatedAt = Now()
 		}
 		m.UpdatedAt = m.CreatedAt
-		res, err := db.sql.Exec(`INSERT INTO moments(content,images,tags,location,is_private,likes,status,created_at,updated_at)
+		res, err := db.sql.ExecContext(db.context(), `INSERT INTO moments(content,images,tags,location,is_private,likes,status,created_at,updated_at)
 			VALUES(?,?,?,?,?,?,?,?,?)`, m.Content, string(images), string(tags), m.Location,
 			boolInt(m.Private), m.Likes, m.Status, m.CreatedAt, m.UpdatedAt)
 		if err != nil {
@@ -595,22 +594,22 @@ func (db *DB) SaveMoment(m *Moment) error {
 		return nil
 	}
 	m.UpdatedAt = Now()
-	_, err := db.sql.Exec(`UPDATE moments SET content=?,images=?,tags=?,location=?,is_private=?,status=?,updated_at=? WHERE id=?`,
+	_, err := db.sql.ExecContext(db.context(), `UPDATE moments SET content=?,images=?,tags=?,location=?,is_private=?,status=?,updated_at=? WHERE id=?`,
 		m.Content, string(images), string(tags), m.Location, boolInt(m.Private), m.Status, m.UpdatedAt, m.ID)
 	return err
 }
 
 // DeleteMoment 删除瞬间，并级联清理其评论。
 func (db *DB) DeleteMoment(id int64) error {
-	tx, err := db.sql.Begin()
+	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`DELETE FROM comments WHERE moment_id=?`, id); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM comments WHERE moment_id=?`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM moments WHERE id=?`, id); err != nil {
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM moments WHERE id=?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -618,9 +617,9 @@ func (db *DB) DeleteMoment(id int64) error {
 
 // LikeMoment 点赞。
 func (db *DB) LikeMoment(id int64) int {
-	_, _ = db.sql.Exec(`UPDATE moments SET likes=likes+1 WHERE id=?`, id)
+	_, _ = db.sql.ExecContext(db.context(), `UPDATE moments SET likes=likes+1 WHERE id=?`, id)
 	var n int
-	_ = db.sql.QueryRow(`SELECT likes FROM moments WHERE id=?`, id).Scan(&n)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT likes FROM moments WHERE id=?`, id).Scan(&n)
 	return n
 }
 
@@ -648,7 +647,7 @@ func (db *DB) SaveTimeline(t *TimelineItem) error {
 		if t.CreatedAt == "" {
 			t.CreatedAt = Now()
 		}
-		res, err := db.sql.Exec(`INSERT INTO timeline(date,content,sort_order,created_at) VALUES(?,?,?,?)`,
+		res, err := db.sql.ExecContext(db.context(), `INSERT INTO timeline(date,content,sort_order,created_at) VALUES(?,?,?,?)`,
 			t.Date, t.Content, t.SortOrder, t.CreatedAt)
 		if err != nil {
 			return err
@@ -656,18 +655,15 @@ func (db *DB) SaveTimeline(t *TimelineItem) error {
 		t.ID, _ = res.LastInsertId()
 		return nil
 	}
-	_, err := db.sql.Exec(`UPDATE timeline SET date=?,content=?,sort_order=? WHERE id=?`, t.Date, t.Content, t.SortOrder, t.ID)
+	_, err := db.sql.ExecContext(db.context(), `UPDATE timeline SET date=?,content=?,sort_order=? WHERE id=?`, t.Date, t.Content, t.SortOrder, t.ID)
 	return err
 }
 
 // DeleteTimeline 删除时间线。
 func (db *DB) DeleteTimeline(id int64) error {
-	_, err := db.sql.Exec(`DELETE FROM timeline WHERE id=?`, id)
+	_, err := db.sql.ExecContext(db.context(), `DELETE FROM timeline WHERE id=?`, id)
 	return err
 }
-
-// ErrNotFound 通用未找到。
-var ErrNotFound = errors.New("not found")
 
 // ReadingTime 根据字数估算阅读时长（每分钟 400 字）。
 func ReadingTime(content string) int {

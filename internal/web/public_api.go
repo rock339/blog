@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -24,7 +25,7 @@ func (s *Server) apiCaptcha(w http.ResponseWriter, r *http.Request) {
 		okJSON(w, map[string]any{"enabled": false})
 		return
 	}
-	if !s.DB.RateAllow("captcha", clientIP(r), 30, time.Minute) {
+	if !s.db(r).RateAllow("captcha", clientIP(r), 30, time.Minute) {
 		failJSON(w, http.StatusTooManyRequests, "请求太频繁")
 		return
 	}
@@ -33,7 +34,7 @@ func (s *Server) apiCaptcha(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "验证码生成失败")
 		return
 	}
-	s.DB.SaveCaptcha(cap.Nonce, auth.AnswerHash(cap.Nonce, cap.Answer), time.Now().Add(5*time.Minute).Unix())
+	s.db(r).SaveCaptcha(cap.Nonce, auth.AnswerHash(cap.Nonce, cap.Answer), time.Now().Add(5*time.Minute).Unix())
 	okJSON(w, map[string]any{
 		"enabled": true,
 		"nonce":   cap.Nonce,
@@ -43,7 +44,7 @@ func (s *Server) apiCaptcha(w http.ResponseWriter, r *http.Request) {
 
 // apiSearch 搜索建议。
 func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
-	if !s.DB.RateAllow("search", clientIP(r), 60, time.Minute) {
+	if !s.db(r).RateAllow("search", clientIP(r), 60, time.Minute) {
 		failJSON(w, http.StatusTooManyRequests, "搜索太频繁，请稍后再试")
 		return
 	}
@@ -52,7 +53,7 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 		okJSON(w, map[string]any{"items": []any{}})
 		return
 	}
-	posts, _, _ := s.DB.PostsBrief(store.PostQuery{Page: 1, PerPage: 8, Search: q})
+	posts, _, _ := s.db(r).PostsBrief(store.PostQuery{Page: 1, PerPage: 8, Search: q})
 	items := make([]map[string]any, 0, len(posts))
 	for _, p := range posts {
 		items = append(items, map[string]any{
@@ -131,7 +132,7 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		website = "https://" + website
 	}
 	if setting.Bool(cfg, "comment_captcha") {
-		hash, ok := s.DB.ConsumeCaptcha(in.CaptchaNonce)
+		hash, ok := s.db(r).ConsumeCaptcha(in.CaptchaNonce)
 		if !ok || !constantTimeEq(hash, auth.AnswerHash(in.CaptchaNonce, in.CaptchaAnswer)) {
 			failJSON(w, http.StatusBadRequest, "验证码不正确或已过期")
 			return
@@ -140,7 +141,7 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 
 	var post *store.Post
 	if in.PostID > 0 {
-		p, err := s.DB.PublicPostByID(in.PostID)
+		p, err := s.db(r).PublicPostByID(in.PostID)
 		if err != nil {
 			failJSON(w, http.StatusNotFound, "文章不存在")
 			return
@@ -152,7 +153,7 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		post = p
 	}
 	if in.MomentID > 0 {
-		if _, err := s.DB.MomentByID(in.MomentID); err != nil {
+		if _, err := s.db(r).MomentByID(in.MomentID); err != nil {
 			failJSON(w, http.StatusNotFound, "瞬间不存在")
 			return
 		}
@@ -163,7 +164,7 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 	}
 	parentID := in.ParentID
 	if parentID > 0 {
-		parent, err := s.DB.CommentByID(parentID)
+		parent, err := s.db(r).CommentByID(parentID)
 		if err != nil || parent.Status != "approved" || parent.DeletedAt != "" {
 			failJSON(w, http.StatusBadRequest, "回复的评论不存在")
 			return
@@ -189,12 +190,12 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	hash := util.HashEmail(email)
-	identity := s.DB.IdentityByHash(hash)
+	identity := s.db(r).IdentityByHash(hash)
 	if identity != nil && identity.Author != "" && email != "" {
 		author = identity.Author
 	}
 	// 只有通过全部校验、即将落库的评论才消耗限流配额，避免无效请求误伤后续合法提交。
-	if !s.DB.RateAllow("comment", ip, 1, time.Duration(setting.Int(cfg, "comment_cooldown", 20))*time.Second) {
+	if !s.db(r).RateAllow("comment", ip, 1, time.Duration(setting.Int(cfg, "comment_cooldown", 20))*time.Second) {
 		failJSON(w, http.StatusTooManyRequests, "评论太快了，请稍后再试")
 		return
 	}
@@ -216,11 +217,11 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		UALabel:    util.UALabel(r.UserAgent()),
 		CreatedAt:  store.Now(),
 	}
-	if err := s.DB.CreateComment(comment); err != nil {
+	if err := s.db(r).CreateComment(comment); err != nil {
 		failJSON(w, http.StatusInternalServerError, "评论保存失败")
 		return
 	}
-	s.DB.UpsertIdentity(hash, email, author)
+	s.db(r).UpsertIdentity(hash, email, author)
 	s.derived.Delete("upload_refs")
 	if status == "approved" && !comment.Private {
 		s.invalidateCommentCaches(comment.PostID, comment.MomentID)
@@ -238,7 +239,7 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) afterComment(r *http.Request, c *store.Comment, p *store.Post) {
 	cfg := s.cfg(r)
 	if setting.Bool(cfg, "ai_enabled") && setting.Bool(cfg, "ai_comment_moderation") && c.Status == "pending" {
-		s.goSafe("aiModerate", func() { s.aiModerate(c, p) })
+		s.goSafe("aiModerate", func() { s.aiModerate(context.WithoutCancel(r.Context()), c, p) })
 	}
 	s.goSafe("barkComment", func() { s.Bark.NotifyComment(c, p) })
 	if setting.Bool(cfg, "mail_on_comment") {
@@ -246,7 +247,7 @@ func (s *Server) afterComment(r *http.Request, c *store.Comment, p *store.Post) 
 	}
 	// 访客回复别人且直接通过审核时，立即通知被回复者
 	if c.ParentID > 0 && c.Status == "approved" && setting.Bool(cfg, "mail_on_reply") {
-		if parent, err := s.DB.CommentByID(c.ParentID); err == nil {
+		if parent, err := s.db(r).CommentByID(c.ParentID); err == nil {
 			s.goSafe("mailReply", func() { s.Mail.NotifyReply(parent, c) })
 		}
 	}
@@ -269,11 +270,11 @@ func (s *Server) likeMoment(w http.ResponseWriter, r *http.Request) {
 	}
 	// 限流键必须使用服务端可推导的身份（IP）。旧实现用浏览器 Cookie 派生投票键，
 	// 客户端不带 Cookie / 每次换 Cookie 即可完全绕过限流。
-	if !s.DB.RateAllow("moment-like", clientIP(r), 30, time.Hour) {
+	if !s.db(r).RateAllow("moment-like", clientIP(r), 30, time.Hour) {
 		failJSON(w, http.StatusTooManyRequests, "操作太频繁")
 		return
 	}
-	likes := s.DB.LikeMoment(id)
+	likes := s.db(r).LikeMoment(id)
 	s.cache.InvalidatePath("/moments")
 	okJSON(w, map[string]any{"likes": likes})
 }
@@ -290,7 +291,7 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
-	if !s.DB.RateAllow("comment-image", ip, 10, time.Hour) {
+	if !s.db(r).RateAllow("comment-image", ip, 10, time.Hour) {
 		failJSON(w, http.StatusTooManyRequests, "上传太频繁")
 		return
 	}
@@ -323,7 +324,7 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(s.UploadDir, "comment", time.Now().Format("200601"))
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o750)
 	name := util.RandomHex(8) + ext
 	full := filepath.Join(dir, name)
 	dst, err := os.Create(full)
@@ -388,7 +389,7 @@ func (s *Server) linksApply(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 3
 	}
-	if !s.DB.RateAllow("link-apply", ip, limit, time.Hour) {
+	if !s.db(r).RateAllow("link-apply", ip, limit, time.Hour) {
 		failJSON(w, http.StatusTooManyRequests, "申请太频繁，请稍后再试")
 		return
 	}
@@ -417,7 +418,7 @@ func (s *Server) linksApply(w http.ResponseWriter, r *http.Request) {
 		Name: name, URL: url, Description: desc, Avatar: avatar, Email: email,
 		Status: "pending", IPText: ip,
 	}
-	if err := s.DB.SaveLink(link); err != nil {
+	if err := s.db(r).SaveLink(link); err != nil {
 		failJSON(w, http.StatusInternalServerError, "提交失败")
 		return
 	}
@@ -509,8 +510,8 @@ func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opt := s.feedOptions(s.cfg(r))
-	posts, _, _ := s.DB.Posts(store.PostQuery{Page: 1, PerPage: opt.Limit})
-	site := s.siteInfo()
+	posts, _, _ := s.db(r).Posts(store.PostQuery{Page: 1, PerPage: opt.Limit})
+	site := s.siteInfoFrom(s.cfg(r))
 	updated := time.Now()
 	if len(posts) > 0 {
 		updated = feedTime(posts[0].UpdatedAt)
@@ -566,8 +567,8 @@ func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opt := s.feedOptions(s.cfg(r))
-	posts, _, _ := s.DB.Posts(store.PostQuery{Page: 1, PerPage: opt.Limit})
-	site := s.siteInfo()
+	posts, _, _ := s.db(r).Posts(store.PostQuery{Page: 1, PerPage: opt.Limit})
+	site := s.siteInfoFrom(s.cfg(r))
 	updated := time.Now()
 	if len(posts) > 0 {
 		updated = feedTime(posts[0].UpdatedAt)
@@ -626,7 +627,7 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	if s.serveCachedBody(w, r, "") {
 		return
 	}
-	site := s.siteInfo()
+	site := s.siteInfoFrom(s.cfg(r))
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
@@ -641,13 +642,13 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	for _, path := range []string{"/posts", "/archives", "/categories", "/tags", "/projects", "/links", "/moments", "/photos", "/about", "/privacy-policy", "/stats"} {
 		add(site.URL+path, "")
 	}
-	for _, p := range s.DB.PostRefs() {
+	for _, p := range s.db(r).PostRefs() {
 		add(fmt.Sprintf("%s/post/%d", site.URL, p.ID), util.DateISO(p.UpdatedAt))
 	}
-	for _, c := range s.DB.Categories() {
+	for _, c := range s.db(r).Categories() {
 		add(site.URL+"/category/"+c.Slug, "")
 	}
-	for _, t := range s.DB.Tags() {
+	for _, t := range s.db(r).Tags() {
 		add(site.URL+"/tag/"+t.Name, "")
 	}
 	b.WriteString("</urlset>")
@@ -663,7 +664,7 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 
 // robots robots.txt。
 func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
-	site := s.siteInfo()
+	site := s.siteInfoFrom(s.cfg(r))
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.WriteString(w, "User-agent: *\nAllow: /\nDisallow: /"+s.AdminPath+"/\nSitemap: "+site.URL+"/sitemap.xml\n")
 }
@@ -674,5 +675,7 @@ func (s *Server) fillIPLocation(commentID int64, ip string) {
 	if loc == "" {
 		return
 	}
-	_, _ = s.DB.SQL().Exec(`UPDATE comments SET ip_location=? WHERE id=?`, loc, commentID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = s.DB.SQL().ExecContext(ctx, `UPDATE comments SET ip_location=? WHERE id=?`, loc, commentID)
 }

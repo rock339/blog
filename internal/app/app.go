@@ -41,7 +41,7 @@ func Run(opts Options) error {
 	if dataDir == "" {
 		dataDir = "data"
 	}
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return err
 	}
 	db, err := store.Open(filepath.Join(dataDir, "blog.db"))

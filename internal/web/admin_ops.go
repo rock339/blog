@@ -63,7 +63,7 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := kind + "/" + time.Now().Format("200601")
 	dir := filepath.Join(s.UploadDir, sub)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		failJSON(w, http.StatusInternalServerError, "目录创建失败")
 		return
 	}
@@ -314,7 +314,7 @@ func (s *Server) adminOrphanClean(w http.ResponseWriter, r *http.Request) {
 // adminBackups 备份列表。
 func (s *Server) adminBackups(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(s.DataDir, "backups")
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o750)
 	type item struct {
 		Name string `json:"name"`
 		Size int64  `json:"size"`
@@ -342,7 +342,7 @@ const backupKeep = 7
 // backupNow 创建数据库备份并清理超期备份。
 func (s *Server) backupNow() (string, error) {
 	dir := filepath.Join(s.DataDir, "backups")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
 	name := "blog-" + time.Now().Format("20060102-150405") + ".db"
@@ -432,7 +432,7 @@ func (s *Server) adminExport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="posts-`+stamp+`.zip"`)
 		zw := zip.NewWriter(w)
 		defer func() { _ = zw.Close() }()
-		posts, _, _ := s.DB.AdminPosts(store.PostQuery{Page: 1, PerPage: 10000})
+		posts, _, _ := s.db(r).AdminPosts(store.PostQuery{Page: 1, PerPage: 10000})
 		for _, p := range posts {
 			f, err := zw.Create(fmt.Sprintf("posts/%04d-%s.md", p.ID, p.Slug))
 			if err != nil {
@@ -447,11 +447,11 @@ func (s *Server) adminExport(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{
 		"exported_at": store.Now(),
 		"posts":       s.exportPosts(),
-		"categories":  s.DB.Categories(),
+		"categories":  s.db(r).Categories(),
 		"comments":    s.exportComments(),
-		"links":       s.DB.AdminLinks("all"),
-		"projects":    s.DB.Projects(),
-		"timeline":    s.DB.Timeline(),
+		"links":       s.db(r).AdminLinks("all"),
+		"projects":    s.db(r).Projects(),
+		"timeline":    s.db(r).Timeline(),
 		"moments":     s.exportMoments(),
 		"settings":    redactedSettings(s.cfg(r)),
 	}
@@ -500,7 +500,7 @@ func redactedSettings(in map[string]string) map[string]string {
 
 // adminAudit 审计列表。
 func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
-	items, total := s.DB.Audits(store.AuditQuery{
+	items, total := s.db(r).Audits(store.AuditQuery{
 		Page: intParam(r, "page", 1), PerPage: intParam(r, "per_page", 30),
 		Action: strParam(r, "action"), Search: strParam(r, "q"),
 		From: strParam(r, "from"), To: strParam(r, "to"),
@@ -510,7 +510,7 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request) {
 
 // adminAuditCSV 导出审计 CSV。
 func (s *Server) adminAuditCSV(w http.ResponseWriter, r *http.Request) {
-	items, _ := s.DB.Audits(store.AuditQuery{Page: 1, PerPage: 10000,
+	items, _ := s.db(r).Audits(store.AuditQuery{Page: 1, PerPage: 10000,
 		Action: strParam(r, "action"), Search: strParam(r, "q"),
 		From: strParam(r, "from"), To: strParam(r, "to")})
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -543,7 +543,7 @@ func csvSafe(v string) string {
 
 // adminAILogs AI 记录。
 func (s *Server) adminAILogs(w http.ResponseWriter, r *http.Request) {
-	items, total := s.DB.AILogs(intParam(r, "page", 1), intParam(r, "per_page", 30), strParam(r, "scene"))
+	items, total := s.db(r).AILogs(intParam(r, "page", 1), intParam(r, "per_page", 30), strParam(r, "scene"))
 	okJSON(w, map[string]any{"items": items, "total": total})
 }
 
@@ -567,7 +567,7 @@ func (s *Server) adminAIChat(w http.ResponseWriter, r *http.Request) {
 // adminAIModerate 人工触发 AI 审核。
 func (s *Server) adminAIModerate(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	c, err := s.DB.CommentByID(id)
+	c, err := s.db(r).CommentByID(id)
 	if err != nil {
 		failJSON(w, http.StatusNotFound, "评论不存在")
 		return
@@ -580,7 +580,7 @@ func (s *Server) adminAIModerate(w http.ResponseWriter, r *http.Request) {
 // adminAIReply 人工触发 AI 回复。
 func (s *Server) adminAIReply(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
-	c, err := s.DB.CommentByID(id)
+	c, err := s.db(r).CommentByID(id)
 	if err != nil {
 		failJSON(w, http.StatusNotFound, "评论不存在")
 		return

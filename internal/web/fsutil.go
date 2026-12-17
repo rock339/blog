@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -30,7 +31,7 @@ func sniffImageOK(full, ext string) bool {
 	defer func() { _ = f.Close() }()
 	head := make([]byte, 12)
 	n, err := io.ReadFull(f, head)
-	if err != nil && err != io.ErrUnexpectedEOF {
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return false
 	}
 	head = head[:n]
