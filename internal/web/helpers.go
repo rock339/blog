@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -75,15 +76,41 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, tpl string, 
 	_, _ = w.Write(s.injectFooter(buf.Bytes(), time.Since(start)))
 }
 
+var (
+	footerQuoteBytes = []byte(footerQuoteToken)
+	footerTimeBytes  = []byte(footerTimeToken)
+)
+
 // injectFooter 把缓存正文中的页脚占位符替换为本次请求的耗时与随机一言。
+// 单次线性扫描替换，避免两次全量拷贝。
 func (s *Server) injectFooter(body []byte, elapsed time.Duration) []byte {
-	ms := fmt.Sprintf("%.2f ms", float64(elapsed.Microseconds())/1000)
-	out := bytes.ReplaceAll(body, []byte(footerTimeToken), []byte(ms))
+	ti := bytes.Index(body, footerTimeBytes)
+	qi := bytes.Index(body, footerQuoteBytes)
+	if ti < 0 && qi < 0 {
+		return body
+	}
+	ms := []byte(fmt.Sprintf("%.2f ms", float64(elapsed.Microseconds())/1000))
 	quote := s.randomFooterQuote()
 	if quote == "" {
 		quote = defaultQuotes[0].Text
 	}
-	return bytes.ReplaceAll(out, []byte(footerQuoteToken), []byte(html.EscapeString(quote)))
+	quoted := []byte(html.EscapeString(quote))
+	out := make([]byte, 0, len(body)+len(quoted)+16)
+	rest, ti, qi := body, ti, qi
+	for ti >= 0 || qi >= 0 {
+		if ti >= 0 && (qi < 0 || ti < qi) {
+			out = append(out, rest[:ti]...)
+			out = append(out, ms...)
+			rest = rest[ti+len(footerTimeBytes):]
+		} else {
+			out = append(out, rest[:qi]...)
+			out = append(out, quoted...)
+			rest = rest[qi+len(footerQuoteBytes):]
+		}
+		ti = bytes.Index(rest, footerTimeBytes)
+		qi = bytes.Index(rest, footerQuoteBytes)
+	}
+	return append(out, rest...)
 }
 
 // siteURL 站点地址。
@@ -107,7 +134,7 @@ func failJSON(w http.ResponseWriter, status int, msg string) {
 
 func readJSON(r *http.Request, dst any) error {
 	defer func() { _ = r.Body.Close() }()
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4<<20))
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
 	return dec.Decode(dst)
 }
 

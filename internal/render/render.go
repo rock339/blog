@@ -21,6 +21,11 @@ import (
 // qqEmailRE 匹配 QQ 邮箱，用于直接取 QQ 头像（对齐 infowe_blog 的头像策略）。
 var qqEmailRE = regexp.MustCompile(`^(\d{5,12})@qq\.com$`)
 
+var (
+	commentImgRe  = regexp.MustCompile(`!\[([^\]]*)\]\((https?://[^)\s]+|/[^)\s]+)\)`)
+	commentLinkRe = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+|/[^)\s]+)\)`)
+)
+
 // Engine 模板引擎。
 type Engine struct {
 	tpl *template.Template
@@ -161,10 +166,8 @@ func New(fsys fs.FS) (*Engine, error) {
 		},
 		"commentHTML": func(s string) template.HTML {
 			esc := html.EscapeString(s)
-			imgRe := regexp.MustCompile(`!\[([^\]]*)\]\((https?://[^)\s]+|/[^)\s]+)\)`)
-			esc = imgRe.ReplaceAllString(esc, `<a class="comment-img" href="$2" target="_blank" rel="noopener"><img src="$2" alt="$1" loading="lazy"></a>`)
-			linkRe := regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+|/[^)\s]+)\)`)
-			esc = linkRe.ReplaceAllString(esc, `<a href="$2" target="_blank" rel="noopener nofollow">$1</a>`)
+			esc = commentImgRe.ReplaceAllString(esc, `<a class="comment-img" href="$2" target="_blank" rel="noopener"><img src="$2" alt="$1" loading="lazy"></a>`)
+			esc = commentLinkRe.ReplaceAllString(esc, `<a href="$2" target="_blank" rel="noopener nofollow">$1</a>`)
 			esc = strings.ReplaceAll(esc, "\n", "<br>")
 			return template.HTML(esc)
 		},

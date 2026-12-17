@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,9 +21,10 @@ var schemaSQL string
 // 设置属于「读极多、写极少」，用 atomic.Value 持有不可变快照，
 // 读取零锁开销；写入时整体替换新 map，避免读写互相阻塞。
 type DB struct {
-	sql      *sql.DB
-	Path     string
-	settings atomic.Value // map[string]string
+	sql        *sql.DB
+	Path       string
+	settings   atomic.Value // map[string]string
+	settingsMu sync.Mutex   // 串行化写操作，避免并发读-合并-写丢失更新
 }
 
 // Open 打开（并初始化）数据库。
@@ -161,6 +163,8 @@ func (db *DB) SetSettings(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
+	db.settingsMu.Lock()
+	defer db.settingsMu.Unlock()
 	tx, err := db.sql.Begin()
 	if err != nil {
 		return err

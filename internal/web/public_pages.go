@@ -18,10 +18,13 @@ import (
 
 // home 首页。
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "index")
 	per := d.I("posts_per_page", 12)
 	if per <= 0 {
-		per = d.I("posts_per_page", 12)
+		per = 12
 	}
 	page := pageParam(r)
 	posts, total, err := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per})
@@ -30,7 +33,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Posts = posts
-	s.applyDefaultCover(d.Posts)
+	s.applyDefaultCoverWith(d.Posts, d.Settings)
 	d.Pagination = pagination(r, page, per, total)
 	d.Title = d.Site.Name
 	if d.Site.Subtitle != "" {
@@ -45,6 +48,9 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 
 // postsPage 文章列表。
 func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "posts")
 	page := pageParam(r)
 	per := d.I("posts_per_page", 12)
@@ -58,7 +64,7 @@ func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	posts, total, _ := s.DB.PostsBrief(q)
 	d.Posts = posts
-	s.applyDefaultCover(d.Posts)
+	s.applyDefaultCoverWith(d.Posts, d.Settings)
 	d.Query = q.Search
 	d.Tag = q.Tag
 	d.Year = q.Year
@@ -75,6 +81,9 @@ func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
 
 // postDetail 文章详情。
 func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	key := r.PathValue("key")
 	var p *store.Post
 	var err error
@@ -87,8 +96,9 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 		s.page404(w, r, "文章不存在")
 		return
 	}
+	// 仅缓存未命中时记一次浏览；Markdown 渲染结果按文章+更新时间缓存，避免重复解析
 	s.DB.IncrementViews(p.ID)
-	res := s.renderMarkdown(p.Content)
+	res := s.renderMarkdownCached(p.Content, p.UpdatedAt)
 	d := s.baseData(r, "post")
 	d.Post = p
 	d.Page = "post"
@@ -120,7 +130,7 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 		cover = res.FirstImg
 	}
 	if cover == "" {
-		cover = s.DB.Setting("post_default_cover")
+		cover = d.S("post_default_cover")
 	}
 	if cover == "" {
 		cover = d.Site.Avatar
@@ -153,12 +163,15 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 	d.PrevPost = prev
 	d.NextPost = next
 	d.LatestPosts = s.DB.RelatedPosts(p, 4)
-	s.applyDefaultCover(d.LatestPosts)
+	s.applyDefaultCoverWith(d.LatestPosts, d.Settings)
 	s.renderPage(w, r, "post.html", d, cachePost, http.StatusOK)
 }
 
 // categoriesPage 分类列表。
 func (s *Server) categoriesPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "categories")
 	d.Title = "分类 - " + d.Site.Name
 	d.Description = "全部分类"
@@ -168,6 +181,9 @@ func (s *Server) categoriesPage(w http.ResponseWriter, r *http.Request) {
 
 // categoryPage 分类文章。
 func (s *Server) categoryPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	slug := r.PathValue("slug")
 	cat, err := s.DB.CategoryBySlug(slug)
 	if err != nil {
@@ -175,12 +191,16 @@ func (s *Server) categoryPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := pageParam(r)
-	per := s.settingIntValue("posts_per_page", 12)
+	cfg := s.cfg(r)
+	per := setting.Int(cfg, "posts_per_page", 12)
+	if per <= 0 {
+		per = 12
+	}
 	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Category: slug})
 	d := s.baseData(r, "category")
 	d.Category = cat
 	d.Posts = posts
-	s.applyDefaultCover(d.Posts)
+	s.applyDefaultCoverWith(d.Posts, cfg)
 	d.Pagination = pagination(r, page, per, total)
 	d.Title = cat.Name + " - " + d.Site.Name
 	d.Description = util.Truncate(cat.Description, 100)
@@ -190,6 +210,9 @@ func (s *Server) categoryPage(w http.ResponseWriter, r *http.Request) {
 
 // tagsPage 标签列表。
 func (s *Server) tagsPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "tags")
 	d.Title = "标签 - " + d.Site.Name
 	d.Description = "全部标签"
@@ -199,14 +222,21 @@ func (s *Server) tagsPage(w http.ResponseWriter, r *http.Request) {
 
 // tagPage 标签文章。
 func (s *Server) tagPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	tag := r.PathValue("tag")
 	page := pageParam(r)
-	per := s.settingIntValue("posts_per_page", 12)
+	cfg := s.cfg(r)
+	per := setting.Int(cfg, "posts_per_page", 12)
+	if per <= 0 {
+		per = 12
+	}
 	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Tag: tag})
 	d := s.baseData(r, "tag")
 	d.Tag = tag
 	d.Posts = posts
-	s.applyDefaultCover(d.Posts)
+	s.applyDefaultCoverWith(d.Posts, cfg)
 	d.Pagination = pagination(r, page, per, total)
 	d.Title = "#" + tag + " - " + d.Site.Name
 	d.Description = "标签：" + tag
@@ -216,6 +246,9 @@ func (s *Server) tagPage(w http.ResponseWriter, r *http.Request) {
 
 // archivesPage 归档。
 func (s *Server) archivesPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	year := strParam(r, "year")
 	per := 500
 	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: 1, PerPage: per, Year: year})
@@ -250,12 +283,16 @@ func (s *Server) archiveYear(w http.ResponseWriter, r *http.Request) {
 func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 	q := strParam(r, "q")
 	page := pageParam(r)
-	per := s.settingIntValue("posts_per_page", 12)
+	cfg := s.cfg(r)
+	per := setting.Int(cfg, "posts_per_page", 12)
+	if per <= 0 {
+		per = 12
+	}
 	posts := []store.Post{}
 	total := 0
 	if q != "" {
 		posts, total, _ = s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Search: q})
-		s.applyDefaultCover(posts)
+		s.applyDefaultCoverWith(posts, cfg)
 	}
 	d := s.baseData(r, "search")
 	d.Posts = posts
@@ -272,6 +309,9 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 
 // projectsPage 项目列表。
 func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "projects")
 	d.Projects = s.DB.Projects()
 	d.Title = "项目 - " + d.Site.Name
@@ -282,6 +322,9 @@ func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
 
 // projectDetail 项目详情。
 func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	id := pathID(r)
 	p, err := s.DB.ProjectByID(id)
 	if err != nil {
@@ -293,7 +336,7 @@ func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request) {
 	if p.ReadmeHTML != "" {
 		d.ProjectMD = template.HTML(p.ReadmeHTML)
 	} else {
-		d.ProjectMD = template.HTML(s.renderMarkdown(p.Description).HTML)
+		d.ProjectMD = template.HTML(s.renderMarkdownCached(p.Description, p.Name+p.Description).HTML)
 	}
 	d.Title = p.Name + " - " + d.Site.Name
 	d.Description = util.Truncate(p.Description, 150)
@@ -303,6 +346,9 @@ func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request) {
 
 // linksPage 友链。
 func (s *Server) linksPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "links")
 	d.Links = s.DB.Links("approved")
 	d.Removals = s.DB.LinkRemovals()
@@ -314,6 +360,9 @@ func (s *Server) linksPage(w http.ResponseWriter, r *http.Request) {
 
 // privacyPage 隐私政策。
 func (s *Server) privacyPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "privacy")
 	d.Title = "隐私政策 - " + d.Site.Name
 	d.Description = "本站的隐私政策与数据说明"
@@ -346,6 +395,9 @@ func (s *Server) unsubscribePage(w http.ResponseWriter, r *http.Request) {
 
 // statsPage 站点统计。
 func (s *Server) statsPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "stats")
 	d.Title = "站点统计 - " + d.Site.Name
 	d.Description = "这个站点的一些数字：文章、评论、浏览量、友链与瞬间"
@@ -355,6 +407,9 @@ func (s *Server) statsPage(w http.ResponseWriter, r *http.Request) {
 
 // linksApplyPage 友链申请页。
 func (s *Server) linksApplyPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "links_apply")
 	d.Title = "申请友链 - " + d.Site.Name
 	d.Description = "友链申请须知"
@@ -368,15 +423,22 @@ func (s *Server) momentsPage(w http.ResponseWriter, r *http.Request) {
 		s.page404(w, r, "页面不存在")
 		return
 	}
+	if s.tryCache(w, r) {
+		return
+	}
 	page := pageParam(r)
-	per := s.settingIntValue("moments_per_page", 10)
+	per := setting.Int(s.cfg(r), "moments_per_page", 10)
+	if per <= 0 {
+		per = 10
+	}
 	moments, total := s.DB.Moments(page, per, false)
 	d := s.baseData(r, "moments")
 	d.Moments = moments
-	d.MomentComments = map[int64][]*store.Comment{}
+	ids := make([]int64, 0, len(moments))
 	for _, m := range moments {
-		d.MomentComments[m.ID] = s.DB.CommentsForMoment(m.ID)
+		ids = append(ids, m.ID)
 	}
+	d.MomentComments = s.DB.CommentsForMoments(ids)
 	d.Pagination = pagination(r, page, per, total)
 	d.Title = "瞬间 - " + d.Site.Name
 	d.Description = "碎片化的记录与近况"
@@ -386,6 +448,9 @@ func (s *Server) momentsPage(w http.ResponseWriter, r *http.Request) {
 
 // photosPage 照片墙。
 func (s *Server) photosPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	d := s.baseData(r, "photos")
 	groups := s.photos()
 	total := 0
@@ -402,6 +467,9 @@ func (s *Server) photosPage(w http.ResponseWriter, r *http.Request) {
 
 // aboutPage 关于。
 func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
+	if s.tryCache(w, r) {
+		return
+	}
 	cfg := s.cfg(r)
 	d := s.baseData(r, "about")
 	d.AboutHTML = s.aboutHTML(cfg)
@@ -420,16 +488,9 @@ func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
 
 // 小工具
 
-func (s *Server) settingIntValue(key string, def int) int {
-	if n := setting.Int(s.DB.Settings(), key, 0); n > 0 {
-		return n
-	}
-	return def
-}
-
-// applyDefaultCover 为没有封面的文章补默认图。
-func (s *Server) applyDefaultCover(posts []store.Post) {
-	def := strings.TrimSpace(s.DB.Setting("post_default_cover"))
+// applyDefaultCoverWith 使用已取得的设置快照补默认封面。
+func (s *Server) applyDefaultCoverWith(posts []store.Post, cfg map[string]string) {
+	def := strings.TrimSpace(cfg["post_default_cover"])
 	if def == "" {
 		return
 	}

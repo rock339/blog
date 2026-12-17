@@ -198,7 +198,7 @@ func Render(src string, opts Options) Result {
 	res.TOC = extractTOC(html)
 	res.Headings = len(res.TOC)
 	if m := imgRe.FindStringSubmatch(html); m != nil {
-		if srcMatch := regexp.MustCompile(`src="([^"]+)"`).FindStringSubmatch(m[1]); srcMatch != nil {
+		if srcMatch := srcAttrRe.FindStringSubmatch(m[1]); srcMatch != nil {
 			res.FirstImg = srcMatch[1]
 		}
 	}
@@ -267,15 +267,21 @@ func extractTOC(html string) []TOCItem {
 	return out
 }
 
+var htmlUnescapeReplacer = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ")
+
 func htmlUnescape(s string) string {
-	r := strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ")
-	return r.Replace(s)
+	return htmlUnescapeReplacer.Replace(s)
 }
+
+var (
+	scriptRe = regexp.MustCompile(`(?s)<script.*?</script>`)
+	styleRe  = regexp.MustCompile(`(?s)<style.*?</style>`)
+)
 
 // Plain 将 HTML 转为纯文本。
 func Plain(html string) string {
-	s := regexp.MustCompile(`(?s)<script.*?</script>`).ReplaceAllString(html, " ")
-	s = regexp.MustCompile(`(?s)<style.*?</style>`).ReplaceAllString(s, " ")
+	s := scriptRe.ReplaceAllString(html, " ")
+	s = styleRe.ReplaceAllString(s, " ")
 	s = tagRe.ReplaceAllString(s, " ")
 	s = htmlUnescape(s)
 	return strings.Join(strings.Fields(s), " ")
@@ -287,12 +293,42 @@ func ExtractImages(html string) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, m := range matches {
-		if sm := regexp.MustCompile(`src="([^"]+)"`).FindStringSubmatch(m[1]); sm != nil {
+		if sm := srcAttrRe.FindStringSubmatch(m[1]); sm != nil {
 			u := sm[1]
 			if u != "" && !seen[u] {
 				seen[u] = true
 				out = append(out, u)
 			}
+		}
+	}
+	return out
+}
+
+var (
+	srcAttrRe     = regexp.MustCompile(`src="([^"]+)"`)
+	mdImageRe     = regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
+	mdHTMLImageRe = regexp.MustCompile(`<img\s+([^>]*?)>`)
+)
+
+// ExtractMarkdownImages 直接从 Markdown 源文提取图片地址（去重）。
+// 用于照片墙等只需图片列表的场景，避免完整 Markdown 渲染。
+func ExtractMarkdownImages(src string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(u string) {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] {
+			return
+		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	for _, m := range mdImageRe.FindAllStringSubmatch(src, -1) {
+		add(m[1])
+	}
+	for _, m := range mdHTMLImageRe.FindAllStringSubmatch(src, -1) {
+		if sm := srcAttrRe.FindStringSubmatch(m[1]); sm != nil {
+			add(sm[1])
 		}
 	}
 	return out

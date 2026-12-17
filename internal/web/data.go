@@ -487,8 +487,8 @@ func (s *Server) photos() []PhotoGroup {
 		if p.Cover != "" {
 			urls = append(urls, p.Cover)
 		}
-		res := markdown.Render(p.Content, markdown.Options{Breaks: true, Sanitize: true})
-		urls = append(urls, markdown.ExtractImages(res.HTML)...)
+		// 直接从 Markdown 源文提取图片，无需完整渲染 300 篇文章。
+		urls = append(urls, markdown.ExtractMarkdownImages(p.Content)...)
 		day := util.DateISO(p.CreatedAt)
 		for _, u := range urls {
 			path := strings.SplitN(strings.SplitN(u, "?", 2)[0], "#", 2)[0]

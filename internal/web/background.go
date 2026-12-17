@@ -21,23 +21,29 @@ func extractURLs(s string) []string {
 
 // syncLoop GitHub 项目自动同步。
 func (s *Server) syncLoop(ctx context.Context) {
+	wait := func(d time.Duration) bool {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return true
+		}
+	}
 	for {
 		hours := setting.Int(s.DB.Settings(), "project_sync_hours", 24)
 		if hours <= 0 {
-			select {
-			case <-ctx.Done():
+			if !wait(6 * time.Hour) {
 				return
-			case <-time.After(6 * time.Hour):
-				continue
 			}
+			continue
 		}
-		select {
-		case <-ctx.Done():
+		if !wait(time.Duration(hours) * time.Hour) {
 			return
-		case <-time.After(time.Duration(hours) * time.Hour):
-			if s.DB.Setting("github_username") != "" {
-				_, _ = s.syncGitHubProjects(0)
-			}
+		}
+		if s.DB.Setting("github_username") != "" {
+			_, _ = s.syncGitHubProjects(0)
 		}
 	}
 }
@@ -97,9 +103,9 @@ func (s *Server) aiReplyTo(c *store.Comment, reply string) (*store.Comment, erro
 	return comment, s.DB.CreateComment(comment)
 }
 
-// aiModerate 异步 AI 审核。
-func (s *Server) aiModerate(c *store.Comment, p *store.Post) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// aiModerate 异步 AI 审核。超时继承自服务 ctx，服务停止时可及时取消。
+func (s *Server) aiModerate(ctx context.Context, c *store.Comment, p *store.Post) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	title := ""
 	if p != nil {

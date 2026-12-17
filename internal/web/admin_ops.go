@@ -76,8 +76,18 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = dst.Close() }()
-	if _, err := io.Copy(dst, io.LimitReader(file, int64(maxMB)<<20)); err != nil {
+	limit := int64(maxMB) << 20
+	n, err := io.Copy(dst, io.LimitReader(file, limit+1))
+	if err != nil {
+		_ = dst.Close()
+		_ = removeFile(full)
 		failJSON(w, http.StatusInternalServerError, "写入失败")
+		return
+	}
+	if n > limit {
+		_ = dst.Close()
+		_ = removeFile(full)
+		failJSON(w, http.StatusBadRequest, fmt.Sprintf("文件不能超过 %dMB", maxMB))
 		return
 	}
 	url := "/uploads/" + sub + "/" + name

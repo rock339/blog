@@ -41,7 +41,12 @@ type Server struct {
 
 	cache   *pageCache
 	derived *derivedCache
+	static  fs.FS
+	ctx     context.Context
 	cancel  context.CancelFunc
+
+	adminHTML   []byte
+	adminAssets map[string][]byte
 
 	quoteBank atomic.Value // []Quote，baseData 刷新，页脚随机一言读取
 }
@@ -78,6 +83,18 @@ func New(db *store.DB, assets fs.FS, engine *render.Engine, cfg Config) *Server 
 		cache:     newPageCache(cacheDir),
 		derived:   newDerivedCache(),
 	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.static, _ = fs.Sub(assets, "static")
+	s.adminHTML, _ = fs.ReadFile(assets, "admin/index.html")
+	s.adminAssets = map[string][]byte{}
+	_ = fs.WalkDir(assets, "admin/assets", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if b, e := fs.ReadFile(assets, p); e == nil {
+				s.adminAssets[strings.TrimPrefix(p, "admin/assets/")] = b
+			}
+		}
+		return nil
+	})
 	s.Bark = bark.New(db)
 	s.AI = ai.New(db)
 	s.OSS = oss.New(db, uploadDir)
@@ -87,9 +104,10 @@ func New(db *store.DB, assets fs.FS, engine *render.Engine, cfg Config) *Server 
 }
 
 // StartBackground 启动后台任务。
-func (s *Server) StartBackground(ctx context.Context) {
-	ctx, cancel := context.WithCancel(ctx)
-	s.cancel = cancel
+func (s *Server) StartBackground(parent context.Context) {
+	ctx, cancel := context.WithCancel(parent)
+	stopBase := s.cancel
+	s.cancel = func() { cancel(); stopBase() }
 	s.goSafe("cacheJanitor", func() { s.cacheJanitor(ctx) })
 	s.goSafe("syncLoop", func() { s.syncLoop(ctx) })
 	s.goSafe("cleanupLoop", func() { s.cleanupLoop(ctx) })
@@ -264,10 +282,13 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
-	sub, err := fs.Sub(s.Assets, "static")
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	sub := s.static
+	if sub == nil {
+		var err error
+		if sub, err = fs.Sub(s.Assets, "static"); err != nil {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	p := strings.TrimPrefix(r.URL.Path, "/static/")
 	if p == "" || strings.Contains(p, "..") {
@@ -322,8 +343,8 @@ func (s *Server) favicon(w http.ResponseWriter, r *http.Request) {
 
 // adminIndex 后台 SPA 入口。
 func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request) {
-	data, err := fs.ReadFile(s.Assets, "admin/index.html")
-	if err != nil {
+	data := s.adminHTML
+	if len(data) == 0 {
 		http.Error(w, "admin ui missing", http.StatusInternalServerError)
 		return
 	}
@@ -341,8 +362,8 @@ func (s *Server) adminAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := fs.ReadFile(s.Assets, "admin/assets/"+p)
-	if err != nil {
+	f, ok := s.adminAssets[p]
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -452,6 +473,9 @@ func (g *gzipWriter) WriteHeader(code int) {
 	g.wroteHeader = true
 	g.code = code
 }
+
+// Unwrap 暴露底层 ResponseWriter，兼容 http.ResponseController（Flush/Hijack 等）。
+func (g *gzipWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 
 func (g *gzipWriter) Write(b []byte) (int, error) {
 	if !g.wroteHeader {

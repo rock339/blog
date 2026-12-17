@@ -319,6 +319,24 @@ func (c *derivedCache) Set(key string, val any, ttl time.Duration) {
 	c.mu.Unlock()
 }
 
+// tryCache 在进入耗时 handler（数据库查询 + Markdown 渲染）之前先尝试命中页面缓存。
+// 命中时直接输出完整响应并返回 true，未命中返回 false 让 handler 正常构建数据。
+func (s *Server) tryCache(w http.ResponseWriter, r *http.Request) bool {
+	body, ok := s.cacheGet(r)
+	if !ok {
+		return false
+	}
+	start, _ := r.Context().Value(ctxStart).(time.Time)
+	if start.IsZero() {
+		start = time.Now()
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Cache", "HIT")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(s.injectFooter(body, time.Since(start)))
+	return true
+}
+
 func (c *derivedCache) Clear() {
 	c.mu.Lock()
 	c.m = map[string]derivedEntry{}

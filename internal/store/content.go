@@ -560,11 +560,14 @@ func (db *DB) DeleteMoment(id int64) error {
 	return err
 }
 
-// LikeMoment 点赞。
+// LikeMoment 点赞；瞬间不存在时返回 0。
 func (db *DB) LikeMoment(id int64) int {
-	_, _ = db.sql.Exec(`UPDATE moments SET likes=likes+1 WHERE id=?`, id)
+	// SQLite 3.35+ 支持 RETURNING，单条语句完成自增并取回结果
 	var n int
-	_ = db.sql.QueryRow(`SELECT likes FROM moments WHERE id=?`, id).Scan(&n)
+	err := db.sql.QueryRow(`UPDATE moments SET likes=likes+1 WHERE id=? AND status='published' AND is_private=0 RETURNING likes`, id).Scan(&n)
+	if err != nil {
+		return 0
+	}
 	return n
 }
 

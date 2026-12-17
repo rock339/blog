@@ -1,10 +1,13 @@
 package web
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"html/template"
 	"strings"
+	"time"
 
 	"github.com/quvyn/blog/internal/markdown"
 	"github.com/quvyn/blog/internal/util"
@@ -20,6 +23,20 @@ type tocEntry struct {
 	Level int
 	ID    string
 	Text  string
+}
+
+// renderMarkdownCached 缓存 Markdown 渲染结果（按内容指纹），文章未修改时复用。
+func (s *Server) renderMarkdownCached(src, version string) mdResult {
+	sum := sha1.Sum([]byte(src))
+	key := "md:" + version + ":" + hex.EncodeToString(sum[:])
+	if v, ok := s.derived.Get(key); ok {
+		if r, ok := v.(mdResult); ok {
+			return r
+		}
+	}
+	res := s.renderMarkdown(src)
+	s.derived.Set(key, res, 10*time.Minute)
+	return res
 }
 
 func (s *Server) renderMarkdown(src string) mdResult {
@@ -82,7 +99,7 @@ func (s *Server) aboutHTML(cfg map[string]string) template.HTML {
 	if raw == "" {
 		return ""
 	}
-	return template.HTML(s.renderMarkdown(raw).HTML)
+	return template.HTML(s.renderMarkdownCached(raw, "about:"+raw).HTML)
 }
 
 // privacyHTML 渲染隐私政策页。
@@ -91,5 +108,5 @@ func (s *Server) privacyHTML(cfg map[string]string) template.HTML {
 	if raw == "" {
 		raw = "本站重视你的隐私。如需了解数据收集方式或删除个人信息，请通过关于页提供的邮箱联系站长。"
 	}
-	return template.HTML(s.renderMarkdown(raw).HTML)
+	return template.HTML(s.renderMarkdownCached(raw, "privacy:"+raw).HTML)
 }

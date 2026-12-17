@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -162,6 +163,12 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.ProjectID > 0 {
+		if _, err := s.DB.ProjectByID(in.ProjectID); err != nil {
+			failJSON(w, http.StatusNotFound, "项目不存在")
+			return
+		}
+	}
 	if in.PostID == 0 && in.MomentID == 0 && in.ProjectID == 0 {
 		failJSON(w, http.StatusBadRequest, "缺少评论目标")
 		return
@@ -171,6 +178,10 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		parent, err := s.DB.CommentByID(parentID)
 		if err != nil || parent.Status != "approved" || parent.DeletedAt != "" {
 			failJSON(w, http.StatusBadRequest, "回复的评论不存在")
+			return
+		}
+		if parent.PostID != in.PostID || parent.MomentID != in.MomentID || parent.ProjectID != in.ProjectID {
+			failJSON(w, http.StatusBadRequest, "回复的评论不属于当前页面")
 			return
 		}
 	}
@@ -232,7 +243,11 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) afterComment(r *http.Request, c *store.Comment, p *store.Post) {
 	cfg := s.cfg(r)
 	if setting.Bool(cfg, "ai_enabled") && setting.Bool(cfg, "ai_comment_moderation") && c.Status == "pending" {
-		s.goSafe("aiModerate", func() { s.aiModerate(c, p) })
+		baseCtx := s.ctx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		s.goSafe("aiModerate", func() { s.aiModerate(baseCtx, c, p) })
 	}
 	s.goSafe("barkComment", func() { s.Bark.NotifyComment(c, p) })
 	if setting.Bool(cfg, "mail_on_comment") {
@@ -266,8 +281,13 @@ func (s *Server) likeMoment(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusTooManyRequests, "操作太频繁")
 		return
 	}
-	okJSON(w, map[string]any{"likes": s.DB.LikeMoment(id)})
+	likes := s.DB.LikeMoment(id)
+	if likes <= 0 {
+		failJSON(w, http.StatusNotFound, "瞬间不存在")
+		return
+	}
 	s.PurgeCache()
+	okJSON(w, map[string]any{"likes": likes})
 }
 
 // uploadCommentImage 评论图片上传。
@@ -314,7 +334,9 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "不支持的图片格式")
 		return
 	}
-	dir := filepath.Join(s.UploadDir, "comment", time.Now().Format("200601"))
+	now := time.Now()
+	sub := "comment/" + now.Format("200601")
+	dir := filepath.Join(s.UploadDir, "comment", now.Format("200601"))
 	_ = os.MkdirAll(dir, 0o755)
 	name := util.RandomHex(8) + ext
 	full := filepath.Join(dir, name)
@@ -323,8 +345,22 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
-	defer func() { _ = dst.Close() }()
-	if _, err := io.Copy(dst, io.LimitReader(file, 8<<20)); err != nil {
+	n, err := io.Copy(dst, io.LimitReader(file, 5<<20+1))
+	if err != nil {
+		_ = dst.Close()
+		_ = removeFile(full)
+		failJSON(w, http.StatusInternalServerError, "写入失败")
+		return
+	}
+	if n > 5<<20 {
+		_ = dst.Close()
+		_ = removeFile(full)
+		failJSON(w, http.StatusBadRequest, "图片不能超过 5MB")
+		return
+	}
+	closeErr := dst.Close()
+	if closeErr != nil {
+		_ = removeFile(full)
 		failJSON(w, http.StatusInternalServerError, "写入失败")
 		return
 	}
@@ -342,7 +378,6 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isHEIC(full) {
-		_ = dst.Close()
 		converted, err := convertHEIC(full)
 		if err != nil {
 			_ = removeFile(full)
@@ -351,7 +386,6 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		}
 		name = filepath.Base(converted)
 	}
-	sub := "comment/" + time.Now().Format("200601")
 	url := "/uploads/" + sub + "/" + name
 	if s.OSS.Enabled() {
 		s.goSafe("ossUpload", func() { _ = s.OSS.Upload(filepath.Join(dir, name), sub+"/"+name) })
@@ -480,7 +514,7 @@ func (s *Server) feedContent(p store.Post, opt feedOptions, siteURL string) stri
 	if opt.Mode != "full" {
 		return html.EscapeString(feedSummary(p))
 	}
-	out := absoluteFeedHTML(s.renderMarkdown(p.Content).HTML, siteURL)
+	out := absoluteFeedHTML(s.renderMarkdownCached(p.Content, p.UpdatedAt).HTML, siteURL)
 	if !opt.Images {
 		out = feedImageRe.ReplaceAllString(out, "")
 	}
@@ -650,5 +684,8 @@ func (s *Server) fillIPLocation(commentID int64, ip string) {
 	if loc == "" {
 		return
 	}
-	_, _ = s.DB.SQL().Exec(`UPDATE comments SET ip_location=? WHERE id=?`, loc, commentID)
+	_, err := s.DB.SQL().Exec(`UPDATE comments SET ip_location=? WHERE id=?`, loc, commentID)
+	if err == nil {
+		s.PurgeCache()
+	}
 }

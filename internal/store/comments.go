@@ -92,9 +92,27 @@ func (db *DB) CommentsForPost(postID int64) ([]*Comment, int) {
 
 // CommentsForMoment 瞬间评论。
 func (db *DB) CommentsForMoment(momentID int64) []*Comment {
-	return pointers(queryList(db, `SELECT `+commentColumns+commentJoin+`
-		WHERE c.moment_id=? AND c.status='approved' AND c.is_private=0 AND c.deleted_at IS NULL
-		ORDER BY c.created_at ASC, c.id ASC`, scanComment, momentID))
+	return db.CommentsForMoments([]int64{momentID})[momentID]
+}
+
+// CommentsForMoments 批量查询多个瞬间的评论，避免列表页 N+1。
+func (db *DB) CommentsForMoments(momentIDs []int64) map[int64][]*Comment {
+	out := make(map[int64][]*Comment, len(momentIDs))
+	if len(momentIDs) == 0 {
+		return out
+	}
+	ph, args := whereIn(momentIDs)
+	for _, c := range pointers(queryList(db, `SELECT `+commentColumns+commentJoin+`
+		WHERE c.moment_id IN (`+ph+`) AND c.status='approved' AND c.is_private=0 AND c.deleted_at IS NULL
+		ORDER BY c.created_at ASC, c.id ASC`, scanComment, args...)) {
+		out[c.MomentID] = append(out[c.MomentID], c)
+	}
+	for _, id := range momentIDs {
+		if out[id] == nil {
+			out[id] = []*Comment{}
+		}
+	}
+	return out
 }
 
 // CommentByID 查询单条评论。
@@ -279,10 +297,12 @@ type CommentStats struct {
 // CommentStats 统计。
 func (db *DB) CommentStats() CommentStats {
 	var s CommentStats
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE status='approved' AND deleted_at IS NULL`).Scan(&s.Approved)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE status='pending' AND deleted_at IS NULL`).Scan(&s.Pending)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL AND date(created_at)=date('now','localtime')`).Scan(&s.Today)
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL`).Scan(&s.Total)
+	_ = db.sql.QueryRow(`SELECT
+		COALESCE(SUM(CASE WHEN status='approved' AND deleted_at IS NULL THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN status='pending' AND deleted_at IS NULL THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN deleted_at IS NULL AND date(created_at)=date('now','localtime') THEN 1 ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN deleted_at IS NULL THEN 1 ELSE 0 END),0)
+		FROM comments`).Scan(&s.Approved, &s.Pending, &s.Today, &s.Total)
 	return s
 }
 
