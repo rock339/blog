@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 )
 
 // Post 文章。
@@ -260,6 +261,25 @@ func (db *DB) PostBySlug(slug string) (*Post, error) {
 		WHERE p.slug=? AND p.deleted_at IS NULL AND p.status IN ('published','hidden')`, scanPost, slug)
 }
 
+// PostIDBySlug 只查询前台可见文章的 ID，供页面缓存命中时低成本记录浏览量。
+func (db *DB) PostIDBySlug(slug string) (int64, error) {
+	var id int64
+	err := db.sql.QueryRow(`SELECT id FROM posts
+		WHERE slug=? AND deleted_at IS NULL AND status IN ('published','hidden')`, slug).Scan(&id)
+	return id, err
+}
+
+// PostSlugTaken 判断 slug 是否已被其他文章占用（含草稿、隐藏与回收站）。
+// posts.slug 有全表 UNIQUE 约束，查重不能沿用只覆盖前台可见文章的条件。
+func (db *DB) PostSlugTaken(slug string, excludeID int64) bool {
+	var id int64
+	if err := db.sql.QueryRow(`SELECT id FROM posts WHERE slug=? LIMIT 1`, slug).Scan(&id); err != nil {
+		// 无记录才表示可用；查询本身失败时按已占用处理，交给后续后缀重试。
+		return !errors.Is(err, sql.ErrNoRows)
+	}
+	return id != excludeID
+}
+
 // AdjacentPosts 上一篇 / 下一篇。
 func (db *DB) AdjacentPosts(p *Post) (prev, next *Post) {
 	prev, _ = queryOne(db, `SELECT `+postColumns+` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
@@ -303,10 +323,10 @@ func (db *DB) CreatePost(p *Post) error {
 		p.CreatedAt = Now()
 	}
 	p.UpdatedAt = p.CreatedAt
-	res, err := db.sql.Exec(`INSERT INTO posts(title,slug,content,excerpt,tags,cover,read_time,views,status,
+	res, err := db.sql.Exec(`INSERT INTO posts(title,slug,content,word_count,excerpt,tags,cover,read_time,views,status,
 		is_featured,allow_comment,category_id,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.Title, p.Slug, p.Content, p.Excerpt, encodeTags(p.Tags), p.Cover, p.ReadTime, p.Views,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.Title, p.Slug, p.Content, utf8.RuneCountInString(p.Content), p.Excerpt, encodeTags(p.Tags), p.Cover, p.ReadTime, p.Views,
 		p.Status, boolInt(p.Featured), boolInt(p.AllowComment), nullInt(p.CategoryID), p.CreatedAt, p.UpdatedAt)
 	if err != nil {
 		return err
@@ -318,9 +338,9 @@ func (db *DB) CreatePost(p *Post) error {
 // UpdatePost 更新文章。
 func (db *DB) UpdatePost(p *Post) error {
 	p.UpdatedAt = Now()
-	_, err := db.sql.Exec(`UPDATE posts SET title=?,slug=?,content=?,excerpt=?,tags=?,cover=?,
+	_, err := db.sql.Exec(`UPDATE posts SET title=?,slug=?,content=?,word_count=?,excerpt=?,tags=?,cover=?,
 		read_time=?,status=?,is_featured=?,allow_comment=?,category_id=?,updated_at=? WHERE id=?`,
-		p.Title, p.Slug, p.Content, p.Excerpt, encodeTags(p.Tags), p.Cover, p.ReadTime,
+		p.Title, p.Slug, p.Content, utf8.RuneCountInString(p.Content), p.Excerpt, encodeTags(p.Tags), p.Cover, p.ReadTime,
 		p.Status, boolInt(p.Featured), boolInt(p.AllowComment), nullInt(p.CategoryID), p.UpdatedAt, p.ID)
 	return err
 }
@@ -390,6 +410,32 @@ func (db *DB) PurgePosts(ids []int64) error {
 // IncrementViews 浏览计数。
 func (db *DB) IncrementViews(id int64) {
 	_, _ = db.sql.Exec(`UPDATE posts SET views=views+1 WHERE id=?`, id)
+}
+
+// AddPostViews 批量累加文章浏览量（单事务，一次刷入内存缓冲的计数）。
+func (db *DB) AddPostViews(counts map[int64]int64) error {
+	if len(counts) == 0 {
+		return nil
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.Prepare(`UPDATE posts SET views=views+? WHERE id=?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	for id, n := range counts {
+		if n <= 0 {
+			continue
+		}
+		if _, err := stmt.Exec(n, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Category 分类。
@@ -554,10 +600,20 @@ func (db *DB) SaveMoment(m *Moment) error {
 	return err
 }
 
-// DeleteMoment 删除瞬间。
+// DeleteMoment 删除瞬间，并级联清理其评论。
 func (db *DB) DeleteMoment(id int64) error {
-	_, err := db.sql.Exec(`DELETE FROM moments WHERE id=?`, id)
-	return err
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM comments WHERE moment_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM moments WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // LikeMoment 点赞。

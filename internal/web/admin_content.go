@@ -50,7 +50,9 @@ func (s *Server) adminCommentsBatch(w http.ResponseWriter, r *http.Request) {
 			s.notifyApprovedReply(id)
 		}
 	}
-	s.saved(w, r, "comment_"+in.Action, nil)
+	s.invalidateCommentIDs(in.IDs)
+	s.audit(r, "comment_"+in.Action)
+	okJSON(w, nil)
 }
 
 // adminCommentStatus 单条审核。
@@ -73,7 +75,9 @@ func (s *Server) adminCommentStatus(w http.ResponseWriter, r *http.Request) {
 	if in.Status == "approved" {
 		s.notifyApprovedReply(id)
 	}
-	s.saved(w, r, "comment_"+in.Status, nil)
+	s.invalidateCommentIDs([]int64{id})
+	s.audit(r, "comment_"+in.Status)
+	okJSON(w, nil)
 }
 
 // notifyApprovedReply 评论审核通过后，通知被回复的评论者。
@@ -123,7 +127,7 @@ func (s *Server) adminCommentReply(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "回复失败")
 		return
 	}
-	s.PurgeCache()
+	s.invalidateCommentCaches(parent.PostID, parent.MomentID)
 	s.audit(r, "comment_reply")
 	if setting.Bool(cfg, "mail_on_reply") {
 		s.goSafe("mailReply", func() { s.Mail.NotifyReply(parent, comment) })
@@ -145,17 +149,20 @@ func (s *Server) adminCommentFlags(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "操作失败")
 		return
 	}
-	s.PurgeCache()
+	s.invalidateCommentIDs([]int64{id})
 	okJSON(w, nil)
 }
 
 // adminCommentDelete 删除评论。
 func (s *Server) adminCommentDelete(w http.ResponseWriter, r *http.Request) {
-	if err := s.DB.DeleteComments([]int64{pathID(r)}); err != nil {
+	id := pathID(r)
+	if err := s.DB.DeleteComments([]int64{id}); err != nil {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
-	s.saved(w, r, "comment_delete", nil)
+	s.invalidateCommentIDs([]int64{id})
+	s.audit(r, "comment_delete")
+	okJSON(w, nil)
 }
 
 // adminLinks 友链列表。

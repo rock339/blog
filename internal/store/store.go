@@ -23,6 +23,7 @@ type DB struct {
 	sql      *sql.DB
 	Path     string
 	settings atomic.Value // map[string]string
+	limiter  *rateLimiter
 }
 
 // Open 打开（并初始化）数据库。
@@ -41,7 +42,7 @@ func Open(path string) (*DB, error) {
 	if err := raw.Ping(); err != nil {
 		return nil, err
 	}
-	db := &DB{sql: raw, Path: path}
+	db := &DB{sql: raw, Path: path, limiter: newRateLimiter()}
 	db.settings.Store(map[string]string{})
 	if err := db.migrate(); err != nil {
 		return nil, err
@@ -59,6 +60,9 @@ func (db *DB) Close() error { return db.sql.Close() }
 func (db *DB) migrate() error {
 	if _, err := db.sql.Exec(schemaSQL); err != nil {
 		return fmt.Errorf("migrate: %w", err)
+	}
+	if err := db.migratePostWordCount(); err != nil {
+		return err
 	}
 	// 已下线能力（订阅服务、探针、服务状态、Bark 插件模式、朋友圈/RSS 抓取）的遗留数据清理。
 	for _, q := range []string{
@@ -110,6 +114,29 @@ func (db *DB) migrate() error {
 		}
 	}
 	return nil
+}
+
+// migratePostWordCount 为旧库补充 word_count 列并回填，避免 Stats 每次全表扫描正文。
+func (db *DB) migratePostWordCount() error {
+	var n int
+	if err := db.sql.QueryRow(`SELECT COUNT(1) FROM pragma_table_info('posts') WHERE name='word_count'`).Scan(&n); err != nil {
+		return fmt.Errorf("migrate word_count check: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`ALTER TABLE posts ADD COLUMN word_count INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("migrate add word_count: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE posts SET word_count=LENGTH(content) WHERE LENGTH(content)>0`); err != nil {
+		return fmt.Errorf("migrate backfill word_count: %w", err)
+	}
+	return tx.Commit()
 }
 
 // Now 返回数据库统一使用的本地时间字符串。
@@ -221,7 +248,7 @@ func (db *DB) Stats() Stats {
 		(SELECT COUNT(*) FROM links WHERE status='pending'),
 		(SELECT COUNT(*) FROM moments WHERE status='published' AND is_private=0),
 		(SELECT COALESCE(SUM(views),0) FROM posts WHERE deleted_at IS NULL),
-		(SELECT COALESCE(SUM(LENGTH(content)),0) FROM posts WHERE deleted_at IS NULL)`).
+		(SELECT COALESCE(SUM(word_count),0) FROM posts WHERE deleted_at IS NULL)`).
 		Scan(&s.Posts, &s.Categories, &s.Tags, &s.Comments, &s.Pending, &s.Projects,
 			&s.Links, &s.PendingLink, &s.Moments, &s.Views, &s.Words)
 	return s

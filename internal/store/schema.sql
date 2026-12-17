@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS posts (
     title         TEXT NOT NULL,
     slug          TEXT UNIQUE NOT NULL,
     content       TEXT NOT NULL DEFAULT '',
+    word_count    INTEGER NOT NULL DEFAULT 0,
     excerpt       TEXT NOT NULL DEFAULT '',
     tags          TEXT NOT NULL DEFAULT '[]',
     cover         TEXT NOT NULL DEFAULT '',

@@ -130,6 +130,18 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 
 // adminLogout 退出。
 func (s *Server) adminLogout(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		failJSON(w, http.StatusForbidden, "来源校验失败")
+		return
+	}
+	// 有效会话下必须携带 CSRF Token，防止跨站页面强制登出。
+	if sess := s.currentSession(r); sess != nil {
+		token := r.Header.Get("X-CSRF-Token")
+		if token == "" || !constantTimeEq(token, sess.CSRF) {
+			failJSON(w, http.StatusForbidden, "CSRF 校验失败")
+			return
+		}
+	}
 	if c, err := r.Cookie(cookieSession); err == nil {
 		s.DB.DeleteSession(util.HashString(c.Value))
 	}

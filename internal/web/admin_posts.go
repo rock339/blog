@@ -134,8 +134,7 @@ func (s *Server) uniqueCategorySlug(name string) string {
 func (s *Server) uniquePostSlug(base string, excludeID int64) string {
 	slug := base
 	for i := 2; i < 200; i++ {
-		p, err := s.DB.PostBySlug(slug)
-		if err != nil || p.ID == excludeID {
+		if !s.DB.PostSlugTaken(slug, excludeID) {
 			return slug
 		}
 		slug = fmt.Sprintf("%s-%d", base, i)

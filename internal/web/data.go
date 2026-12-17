@@ -96,8 +96,17 @@ type Pagination struct {
 	PrevURL    string
 	NextURL    string
 	BaseURL    string
+	Query      string
 	HasPrev    bool
 	HasNext    bool
+}
+
+// PageLink 生成保留当前其他查询参数的分页链接。
+func (p Pagination) PageLink(n int) string {
+	if p.Query == "" {
+		return fmt.Sprintf("%s?page=%d", p.BaseURL, n)
+	}
+	return fmt.Sprintf("%s?%s&page=%d", p.BaseURL, p.Query, n)
 }
 
 // PageData 模板数据。
@@ -133,11 +142,11 @@ type PageData struct {
 	Year       string
 	Pagination Pagination
 
-	Projects     []store.Project
-	Project      *store.Project
-	ProjectMD    template.HTML
-	Links        []store.Link
-	Removals     []store.LinkRemoval
+	Projects  []store.Project
+	Project   *store.Project
+	ProjectMD template.HTML
+	Links     []store.Link
+	Removals  []store.LinkRemoval
 
 	Moments        []store.Moment
 	Moment         *store.Moment
@@ -161,6 +170,9 @@ type PageData struct {
 	CommentTotal int
 	CommentPage  int
 	CommentPages int
+
+	FooterQuote string
+	FooterTime  string
 }
 
 func (d *PageData) S(key string) string {
@@ -219,11 +231,14 @@ func (s *Server) navItems(r *http.Request, cfg map[string]string) []NavItem {
 		item("标签", "/tags", "tag"),
 	}
 
-	discover := []NavItem{
-		item("瞬间", "/moments", "zap"),
+	discover := []NavItem{}
+	if setting.Bool(cfg, "moments_enable") {
+		discover = append(discover, item("瞬间", "/moments", "zap"))
+	}
+	discover = append(discover,
 		item("照片", "/photos", "camera"),
 		item("项目", "/projects", "code"),
-	}
+	)
 
 	friend := []NavItem{
 		item("友情链接", "/links", "link"),
@@ -378,7 +393,6 @@ type commonData struct {
 	Stats      store.Stats
 	Categories []store.Category
 	Tags       []store.TagCount
-	Comments   []*store.Comment
 	Quotes     []Quote
 }
 
@@ -393,11 +407,22 @@ func (s *Server) common(cfg map[string]string) *commonData {
 		Stats:      s.DB.Stats(),
 		Categories: s.DB.Categories(),
 		Tags:       s.DB.Tags(),
-		Comments:   s.DB.RecentComments(5),
 		Quotes:     s.quotes(cfg),
 	}
 	s.quoteBank.Store(c.Quotes)
 	s.derived.Set("common", c, commonTTL)
+	return c
+}
+
+// recentComments 侧栏最新评论，单独缓存，评论变更时只失效这一项，不重算 Stats。
+func (s *Server) recentComments() []*store.Comment {
+	if v, ok := s.derived.Get("recent_comments"); ok {
+		if c, ok := v.([]*store.Comment); ok {
+			return c
+		}
+	}
+	c := s.DB.RecentComments(5)
+	s.derived.Set("recent_comments", c, 30*time.Second)
 	return c
 }
 
@@ -416,7 +441,7 @@ func (s *Server) baseData(r *http.Request, page string) *PageData {
 		Socials:     s.socials(cfg),
 		Categories:  common.Categories,
 		Tags:        common.Tags,
-		Comments:    common.Comments,
+		Comments:    s.recentComments(),
 		BannerImage: heroWallpaper(cfg),
 		BannerTitle: util.ValueOr(cfg["home_banner_title"], site.Name),
 		BannerSub:   util.ValueOr(cfg["home_banner_subtitle"], site.Subtitle),
@@ -459,6 +484,9 @@ func pagination(r *http.Request, page, perPage, total int) Pagination {
 		p.NextURL = build(page + 1)
 	}
 	p.BaseURL = r.URL.Path
+	extra := r.URL.Query()
+	extra.Del("page")
+	p.Query = extra.Encode()
 	return p
 }
 

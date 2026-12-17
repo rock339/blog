@@ -39,6 +39,9 @@ var (
 	imgRe          = regexp.MustCompile(`<img\s+([^>]*?)>`)
 	admonOpenRe    = regexp.MustCompile(`^[ \t]{0,3}:::[ \t]*([A-Za-z][\w-]*)(?:\[(.*?)\])?[ \t]*$`)
 	admonCloseRe   = regexp.MustCompile(`^[ \t]{0,3}:::[ \t]*$`)
+	imgSrcRe       = regexp.MustCompile(`src="([^"]+)"`)
+	plainScriptRe  = regexp.MustCompile(`(?s)<script.*?</script>`)
+	plainStyleRe   = regexp.MustCompile(`(?s)<style.*?</style>`)
 )
 
 func newMarkdown(breaks bool) goldmark.Markdown {
@@ -196,13 +199,11 @@ func Render(src string, opts Options) Result {
 	}
 	res := Result{HTML: html}
 	res.TOC = extractTOC(html)
-	res.Headings = len(res.TOC)
 	if m := imgRe.FindStringSubmatch(html); m != nil {
-		if srcMatch := regexp.MustCompile(`src="([^"]+)"`).FindStringSubmatch(m[1]); srcMatch != nil {
+		if srcMatch := imgSrcRe.FindStringSubmatch(m[1]); srcMatch != nil {
 			res.FirstImg = srcMatch[1]
 		}
 	}
-	res.PlainText = Plain(html)
 	return res
 }
 
@@ -274,8 +275,8 @@ func htmlUnescape(s string) string {
 
 // Plain 将 HTML 转为纯文本。
 func Plain(html string) string {
-	s := regexp.MustCompile(`(?s)<script.*?</script>`).ReplaceAllString(html, " ")
-	s = regexp.MustCompile(`(?s)<style.*?</style>`).ReplaceAllString(s, " ")
+	s := plainScriptRe.ReplaceAllString(html, " ")
+	s = plainStyleRe.ReplaceAllString(s, " ")
 	s = tagRe.ReplaceAllString(s, " ")
 	s = htmlUnescape(s)
 	return strings.Join(strings.Fields(s), " ")
@@ -287,7 +288,7 @@ func ExtractImages(html string) []string {
 	seen := map[string]bool{}
 	out := []string{}
 	for _, m := range matches {
-		if sm := regexp.MustCompile(`src="([^"]+)"`).FindStringSubmatch(m[1]); sm != nil {
+		if sm := imgSrcRe.FindStringSubmatch(m[1]); sm != nil {
 			u := sm[1]
 			if u != "" && !seen[u] {
 				seen[u] = true

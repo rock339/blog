@@ -40,6 +40,7 @@
       </div>
     </section>
     {{end}}
+    {{template "pagination" .Pagination}}
     {{if not .Archive}}<div class="empty-state"><svg class="icon"><use href="#i-archive"></use></svg><h3>还没有可归档的文章</h3></div>{{end}}
   </div>
   {{template "aside" .}}

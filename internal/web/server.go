@@ -1,17 +1,20 @@
 package web
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/subtle"
-	"fmt"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -42,6 +45,12 @@ type Server struct {
 	cache   *pageCache
 	derived *derivedCache
 	cancel  context.CancelFunc
+
+	uploadsMu    sync.Mutex
+	uploadsCache map[string]uploadListCache
+	views        viewCounter
+	viewsDone    chan struct{}
+	staticGz     sync.Map // 静态资源预压缩缓存：路径 -> []byte
 
 	quoteBank atomic.Value // []Quote，baseData 刷新，页脚随机一言读取
 }
@@ -93,6 +102,11 @@ func (s *Server) StartBackground(ctx context.Context) {
 	s.goSafe("cacheJanitor", func() { s.cacheJanitor(ctx) })
 	s.goSafe("syncLoop", func() { s.syncLoop(ctx) })
 	s.goSafe("cleanupLoop", func() { s.cleanupLoop(ctx) })
+	s.viewsDone = make(chan struct{})
+	s.goSafe("viewsFlush", func() {
+		defer close(s.viewsDone)
+		s.viewsFlushLoop(ctx)
+	})
 }
 
 // Stop 停止后台任务。
@@ -100,6 +114,10 @@ func (s *Server) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	if s.viewsDone != nil {
+		<-s.viewsDone
+	}
+	s.flushPostViews()
 }
 
 // Handler 返回 HTTP 处理器。
@@ -286,7 +304,42 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	if staticCompressible(p) {
+		addVary(w.Header(), "Accept-Encoding")
+		if acceptsGzip(r) {
+			if gz, ok := s.staticGzip(sub, p); ok {
+				w.Header().Set("Content-Encoding", "gzip")
+				http.ServeContent(w, r, filepath.Base(p), stat.ModTime(), bytes.NewReader(gz))
+				return
+			}
+		}
+	}
 	http.ServeContent(w, r, filepath.Base(p), stat.ModTime(), f.(io.ReadSeeker))
+}
+
+func staticCompressible(p string) bool {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".css", ".js", ".svg", ".json", ".txt":
+		return true
+	}
+	return false
+}
+
+// staticGzip 首次请求时压缩并缓存静态资源，后续请求直接复用。
+func (s *Server) staticGzip(sub fs.FS, p string) ([]byte, bool) {
+	if v, ok := s.staticGz.Load(p); ok {
+		return v.([]byte), true
+	}
+	raw, err := fs.ReadFile(sub, p)
+	if err != nil || len(raw) < gzipMinSize {
+		return nil, false
+	}
+	gz := gzipBytes(raw)
+	if gz == nil {
+		return nil, false
+	}
+	s.staticGz.Store(p, gz)
+	return gz, true
 }
 
 func (s *Server) serveUpload(w http.ResponseWriter, r *http.Request) {
@@ -327,8 +380,18 @@ func (s *Server) adminIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "admin ui missing", http.StatusInternalServerError)
 		return
 	}
-	cfg := fmt.Sprintf(`<script>window.__BLOG__={base:%q,version:%q,title:%q};</script>`,
-		"/"+s.AdminPath, s.Version, s.siteInfo().Name)
+	// 内联到 <script> 的配置必须经 JSON 编码：encoding/json 默认转义 <、>、&，
+	// 避免配置值中的 </script> 提前闭合脚本块造成注入。
+	boot, err := json.Marshal(struct {
+		Base    string `json:"base"`
+		Version string `json:"version"`
+		Title   string `json:"title"`
+	}{"/" + s.AdminPath, s.Version, s.siteInfo().Name})
+	if err != nil {
+		http.Error(w, "admin config error", http.StatusInternalServerError)
+		return
+	}
+	cfg := `<script>window.__BLOG__=` + string(boot) + `;</script>`
 	html := strings.Replace(string(data), "<!--APP_CONFIG-->", cfg, 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -401,17 +464,28 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// httpsRedirectTarget 基于已配置的站点地址生成 HTTPS 跳转目标。
+// 不使用请求的 Host 头，避免反代/恶意 Host 造成开放重定向。
+func (s *Server) httpsRedirectTarget(r *http.Request) string {
+	u, err := url.Parse(s.siteInfo().URL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.Scheme = "https"
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimSuffix(u.String(), "/") + r.URL.RequestURI()
+}
+
 func (s *Server) redirectRules(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.cfg(r)
-		host := r.Host
 		if cfg["force_https"] == "1" && r.Header.Get("X-Forwarded-Proto") == "http" {
-			target := "https://" + host + r.URL.RequestURI()
-			if siteURL := s.siteInfo().URL; strings.HasPrefix(siteURL, "https://") {
-				target = siteURL + r.URL.RequestURI()
+			target := s.httpsRedirectTarget(r)
+			if target != "" {
+				http.Redirect(w, r, target, http.StatusMovedPermanently)
+				return
 			}
-			http.Redirect(w, r, target, http.StatusMovedPermanently)
-			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -422,12 +496,12 @@ const gzipMinSize = 1024
 
 func (s *Server) compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") ||
+		if r.Method != http.MethodGet || !acceptsGzip(r) ||
 			strings.HasPrefix(r.URL.Path, "/uploads/") || strings.HasPrefix(r.URL.Path, "/static/") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Add("Vary", "Accept-Encoding")
+		addVary(w.Header(), "Accept-Encoding")
 		gz := &gzipWriter{ResponseWriter: w}
 		next.ServeHTTP(gz, r)
 		gz.Close()
@@ -451,6 +525,11 @@ func (g *gzipWriter) WriteHeader(code int) {
 	}
 	g.wroteHeader = true
 	g.code = code
+	// handler 已输出预压缩响应（缓存命中/静态资源）时直接透传，避免二次压缩。
+	if strings.EqualFold(g.Header().Get("Content-Encoding"), "gzip") {
+		g.decided = true
+		g.ResponseWriter.WriteHeader(code)
+	}
 }
 
 func (g *gzipWriter) Write(b []byte) (int, error) {

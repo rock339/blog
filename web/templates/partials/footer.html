@@ -8,8 +8,8 @@
     {{if .Site.Police}}<div class="police">公安备案：{{.Site.Police}}</div>{{end}}
     <div class="powered">Powered by <a href="https://go.dev" target="_blank" rel="noopener noreferrer">Go</a> · SQLite&nbsp;|&nbsp;Theme <a href="/about">Quvyn</a> <a class="footer-admin" href="/{{.AdminPath}}/" title="管理后台">管理</a></div>
     <div class="footer-meta">
-      <span class="footer-quote" title="随机一言">__QV_FOOTER_QUOTE__</span>
-      <span class="footer-time">查询耗时 __QV_QUERY_TIME__</span>
+      <span class="footer-quote" title="随机一言">{{.FooterQuote}}</span>
+      <span class="footer-time">查询耗时 {{.FooterTime}}</span>
     </div>
   </footer>
 

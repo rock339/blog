@@ -96,25 +96,35 @@ func (db *DB) SaveProject(p *Project) error {
 	return err
 }
 
-// DeleteProject 删除项目。
+// DeleteProject 删除项目，并级联清理其评论。
 func (db *DB) DeleteProject(id int64) error {
-	_, err := db.sql.Exec(`DELETE FROM projects WHERE id=?`, id)
-	return err
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM comments WHERE project_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Link 友情链接。
 type Link struct {
-	ID            int64   `json:"id"`
-	Name          string  `json:"name"`
-	URL           string  `json:"url"`
-	Description   string  `json:"description"`
-	Avatar        string  `json:"avatar"`
-	SortOrder     int     `json:"sort_order"`
-	Status        string  `json:"status"`
-	Email         string  `json:"email"`
-	BacklinkURL   string  `json:"backlink_url"`
-	IPText        string  `json:"ip_text"`
-	CreatedAt     string  `json:"created_at"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Description string `json:"description"`
+	Avatar      string `json:"avatar"`
+	SortOrder   int    `json:"sort_order"`
+	Status      string `json:"status"`
+	Email       string `json:"email"`
+	BacklinkURL string `json:"backlink_url"`
+	IPText      string `json:"ip_text"`
+	CreatedAt   string `json:"created_at"`
 }
 
 const linkColumns = `id,name,url,description,avatar,sort_order,status,email,backlink_url,ip_text,created_at`

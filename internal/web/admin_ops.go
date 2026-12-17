@@ -102,6 +102,7 @@ func (s *Server) adminUpload(w http.ResponseWriter, r *http.Request) {
 	if s.OSS.Enabled() {
 		s.goSafe("ossUpload", func() { _ = s.OSS.Upload(full, sub+"/"+name) })
 	}
+	s.invalidateUploadsCache()
 	okJSON(w, map[string]any{"url": url, "name": name, "size": header.Size})
 }
 
@@ -142,38 +143,81 @@ var (
 		"yml", "yaml", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "py", "js", "css", "sql"}
 )
 
+type uploadItem struct {
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Size    int64  `json:"size"`
+	Time    string `json:"time"`
+	modTime time.Time
+}
+
+type uploadListCache struct {
+	items []uploadItem
+	at    time.Time
+}
+
+const uploadListTTL = 15 * time.Second
+
+// getUploadItems 返回上传文件列表；短时缓存避免每次翻页都全盘遍历。
+func (s *Server) getUploadItems(kind string) []uploadItem {
+	s.uploadsMu.Lock()
+	if c, ok := s.uploadsCache[kind]; ok && time.Since(c.at) < uploadListTTL {
+		items := c.items
+		s.uploadsMu.Unlock()
+		return items
+	}
+	s.uploadsMu.Unlock()
+
+	root := s.UploadDir
+	if kind != "" {
+		root = filepath.Join(s.UploadDir, kind)
+	}
+	items := []uploadItem{}
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(s.UploadDir, path)
+		if err != nil {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		items = append(items, uploadItem{
+			Name: filepath.Base(path), URL: "/uploads/" + filepath.ToSlash(rel),
+			Size: info.Size(), Time: info.ModTime().Format("2006-01-02 15:04"), modTime: info.ModTime(),
+		})
+		return nil
+	})
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].modTime.Equal(items[j].modTime) {
+			return items[i].modTime.After(items[j].modTime)
+		}
+		return items[i].Name < items[j].Name
+	})
+	s.uploadsMu.Lock()
+	if s.uploadsCache == nil {
+		s.uploadsCache = map[string]uploadListCache{}
+	}
+	s.uploadsCache[kind] = uploadListCache{items: items, at: time.Now()}
+	s.uploadsMu.Unlock()
+	return items
+}
+
+func (s *Server) invalidateUploadsCache() {
+	s.uploadsMu.Lock()
+	s.uploadsCache = nil
+	s.uploadsMu.Unlock()
+}
+
 // adminUploads 已上传文件列表。
 func (s *Server) adminUploads(w http.ResponseWriter, r *http.Request) {
 	kind := strParam(r, "kind")
 	page := intParam(r, "page", 1)
 	per := intParam(r, "per_page", 40)
-	root := s.UploadDir
-	if kind != "" {
-		root = filepath.Join(s.UploadDir, kind)
-	}
-	type item struct {
-		Name string `json:"name"`
-		URL  string `json:"url"`
-		Size int64  `json:"size"`
-		Time string `json:"time"`
-	}
-	items := []item{}
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(s.UploadDir, path)
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		items = append(items, item{
-			Name: filepath.Base(path), URL: "/uploads/" + filepath.ToSlash(rel),
-			Size: info.Size(), Time: info.ModTime().Format("2006-01-02 15:04"),
-		})
-		return nil
-	})
-	sort.Slice(items, func(i, j int) bool { return items[i].Time > items[j].Time })
+	items := s.getUploadItems(kind)
 	total := len(items)
 	start := (page - 1) * per
 	if start > total {
@@ -198,94 +242,71 @@ func (s *Server) adminUploadDelete(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "删除失败")
 		return
 	}
+	s.invalidateUploadsCache()
 	okJSON(w, nil)
 }
 
-// referencedUploads 收集被引用的上传路径。
+// referencedUploads 收集被引用的上传路径（只读取文本列，不加载完整对象）。
 func (s *Server) referencedUploads() map[string]bool {
 	refs := map[string]bool{}
-	posts, _, _ := s.DB.AdminPosts(store.PostQuery{Page: 1, PerPage: 10000})
-	for _, p := range posts {
-		for _, u := range extractURLs(p.Content + " " + p.Cover + " " + p.Excerpt) {
-			refs[u] = true
-		}
-	}
-	comments, _ := s.DB.AdminComments(store.AdminCommentQuery{Page: 1, PerPage: 10000})
-	for _, c := range comments {
-		for _, u := range extractURLs(c.Content) {
-			refs[u] = true
-		}
-	}
-	moments, _ := s.DB.Moments(1, 1000, true)
-	for _, m := range moments {
-		for _, u := range m.Images {
-			refs[u] = true
-		}
-		for _, u := range extractURLs(m.Content) {
-			refs[u] = true
-		}
-	}
-	for _, p := range s.DB.Projects() {
-		for _, u := range extractURLs(p.ReadmeHTML + " " + p.Description) {
-			refs[u] = true
-		}
-	}
-	for _, l := range s.DB.AdminLinks("all") {
-		for _, u := range extractURLs(l.Avatar) {
+	for _, text := range s.DB.UploadReferenceTexts() {
+		for _, u := range extractURLs(text) {
 			refs[u] = true
 		}
 	}
 	return refs
 }
 
+// cachedUploadRefs 缓存引用集合，避免重复扫描全站正文；内容变更时随派生缓存失效。
+func (s *Server) cachedUploadRefs() map[string]bool {
+	if v, ok := s.derived.Get("upload_refs"); ok {
+		if refs, ok := v.(map[string]bool); ok {
+			return refs
+		}
+	}
+	refs := s.referencedUploads()
+	s.derived.Set("upload_refs", refs, 30*time.Second)
+	return refs
+}
+
 // adminOrphans 孤儿文件。
 func (s *Server) adminOrphans(w http.ResponseWriter, r *http.Request) {
-	refs := s.referencedUploads()
+	refs := s.cachedUploadRefs()
 	type item struct {
 		URL  string `json:"url"`
 		Size int64  `json:"size"`
 		Time string `json:"time"`
 	}
 	items := []item{}
-	_ = filepath.WalkDir(s.UploadDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
+	for _, f := range s.getUploadItems("") {
+		if refs[f.URL] {
+			continue
 		}
-		rel, _ := filepath.Rel(s.UploadDir, path)
-		url := "/uploads/" + filepath.ToSlash(rel)
-		if refs[url] {
-			return nil
-		}
-		info, _ := d.Info()
-		items = append(items, item{URL: url, Size: info.Size(), Time: info.ModTime().Format("2006-01-02 15:04")})
-		return nil
-	})
+		items = append(items, item{URL: f.URL, Size: f.Size, Time: f.Time})
+	}
 	okJSON(w, map[string]any{"items": items, "total": len(items)})
 }
 
 // adminOrphanClean 清理孤儿文件。
 func (s *Server) adminOrphanClean(w http.ResponseWriter, r *http.Request) {
+	s.derived.Delete("upload_refs")
+	s.invalidateUploadsCache()
 	refs := s.referencedUploads()
 	cutoff := time.Now().AddDate(0, 0, -7)
 	removed := 0
-	_ = filepath.WalkDir(s.UploadDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
+	for _, f := range s.getUploadItems("") {
+		if refs[f.URL] {
+			continue
 		}
-		rel, _ := filepath.Rel(s.UploadDir, path)
-		url := "/uploads/" + filepath.ToSlash(rel)
-		if refs[url] {
-			return nil
+		if f.modTime.After(cutoff) {
+			continue
 		}
-		info, _ := d.Info()
-		if info != nil && info.ModTime().After(cutoff) {
-			return nil
-		}
-		if os.Remove(path) == nil {
+		full := filepath.Join(s.UploadDir, filepath.FromSlash(strings.TrimPrefix(f.URL, "/uploads/")))
+		if os.Remove(full) == nil {
 			removed++
 		}
-		return nil
-	})
+	}
+	s.invalidateUploadsCache()
 	s.audit(r, "orphan_clean")
 	okJSON(w, map[string]any{"removed": removed})
 }
@@ -305,7 +326,10 @@ func (s *Server) adminBackups(w http.ResponseWriter, r *http.Request) {
 		if e.IsDir() {
 			continue
 		}
-		info, _ := e.Info()
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
 		items = append(items, item{e.Name(), info.Size(), info.ModTime().Format("2006-01-02 15:04")})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Time > items[j].Time })
@@ -571,7 +595,7 @@ func (s *Server) adminAIReply(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusInternalServerError, "写入失败")
 		return
 	}
-	s.PurgeCache()
+	s.invalidateCommentCaches(c.PostID, c.MomentID)
 	okJSON(w, map[string]any{"reply": reply, "id": aiComment.ID})
 }
 

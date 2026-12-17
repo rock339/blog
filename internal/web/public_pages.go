@@ -18,6 +18,9 @@ import (
 
 // home 首页。
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheHome) {
+		return
+	}
 	d := s.baseData(r, "index")
 	per := d.I("posts_per_page", 12)
 	if per <= 0 {
@@ -45,6 +48,9 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 
 // postsPage 文章列表。
 func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "posts")
 	page := pageParam(r)
 	per := d.I("posts_per_page", 12)
@@ -76,10 +82,20 @@ func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
 // postDetail 文章详情。
 func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
+	var postID int64
+	if id, convErr := strconv.ParseInt(key, 10, 64); convErr == nil {
+		postID = id
+	} else if id, err := s.DB.PostIDBySlug(key); err == nil {
+		postID = id
+	}
+	if postID > 0 && s.serveCachedPage(w, r, cachePost) {
+		s.addPostView(postID)
+		return
+	}
 	var p *store.Post
 	var err error
-	if id, convErr := strconv.ParseInt(key, 10, 64); convErr == nil {
-		p, err = s.DB.PublicPostByID(id)
+	if postID > 0 {
+		p, err = s.DB.PublicPostByID(postID)
 	} else {
 		p, err = s.DB.PostBySlug(key)
 	}
@@ -87,7 +103,7 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 		s.page404(w, r, "文章不存在")
 		return
 	}
-	s.DB.IncrementViews(p.ID)
+	s.addPostView(p.ID)
 	res := s.renderMarkdown(p.Content)
 	d := s.baseData(r, "post")
 	d.Post = p
@@ -159,6 +175,9 @@ func (s *Server) postDetail(w http.ResponseWriter, r *http.Request) {
 
 // categoriesPage 分类列表。
 func (s *Server) categoriesPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "categories")
 	d.Title = "分类 - " + d.Site.Name
 	d.Description = "全部分类"
@@ -168,6 +187,9 @@ func (s *Server) categoriesPage(w http.ResponseWriter, r *http.Request) {
 
 // categoryPage 分类文章。
 func (s *Server) categoryPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	slug := r.PathValue("slug")
 	cat, err := s.DB.CategoryBySlug(slug)
 	if err != nil {
@@ -190,6 +212,9 @@ func (s *Server) categoryPage(w http.ResponseWriter, r *http.Request) {
 
 // tagsPage 标签列表。
 func (s *Server) tagsPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "tags")
 	d.Title = "标签 - " + d.Site.Name
 	d.Description = "全部标签"
@@ -199,6 +224,9 @@ func (s *Server) tagsPage(w http.ResponseWriter, r *http.Request) {
 
 // tagPage 标签文章。
 func (s *Server) tagPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	tag := r.PathValue("tag")
 	page := pageParam(r)
 	per := s.settingIntValue("posts_per_page", 12)
@@ -216,9 +244,13 @@ func (s *Server) tagPage(w http.ResponseWriter, r *http.Request) {
 
 // archivesPage 归档。
 func (s *Server) archivesPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	year := strParam(r, "year")
+	page := pageParam(r)
 	per := 500
-	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: 1, PerPage: per, Year: year})
+	posts, total, _ := s.DB.PostsBrief(store.PostQuery{Page: page, PerPage: per, Year: year})
 	groups := []ArchiveGroup{}
 	index := map[string]int{}
 	for _, p := range posts {
@@ -233,7 +265,7 @@ func (s *Server) archivesPage(w http.ResponseWriter, r *http.Request) {
 	d := s.baseData(r, "archives")
 	d.Archive = groups
 	d.Year = year
-	d.Pagination = pagination(r, 1, per, total)
+	d.Pagination = pagination(r, page, per, total)
 	d.Title = "归档 - " + d.Site.Name
 	d.Description = "按年份浏览全部文章"
 	d.Canonical = d.Site.URL + "/archives"
@@ -272,6 +304,9 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 
 // projectsPage 项目列表。
 func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "projects")
 	d.Projects = s.DB.Projects()
 	d.Title = "项目 - " + d.Site.Name
@@ -282,6 +317,9 @@ func (s *Server) projectsPage(w http.ResponseWriter, r *http.Request) {
 
 // projectDetail 项目详情。
 func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	id := pathID(r)
 	p, err := s.DB.ProjectByID(id)
 	if err != nil {
@@ -303,6 +341,9 @@ func (s *Server) projectDetail(w http.ResponseWriter, r *http.Request) {
 
 // linksPage 友链。
 func (s *Server) linksPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "links")
 	d.Links = s.DB.Links("approved")
 	d.Removals = s.DB.LinkRemovals()
@@ -314,6 +355,9 @@ func (s *Server) linksPage(w http.ResponseWriter, r *http.Request) {
 
 // privacyPage 隐私政策。
 func (s *Server) privacyPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "privacy")
 	d.Title = "隐私政策 - " + d.Site.Name
 	d.Description = "本站的隐私政策与数据说明"
@@ -346,6 +390,9 @@ func (s *Server) unsubscribePage(w http.ResponseWriter, r *http.Request) {
 
 // statsPage 站点统计。
 func (s *Server) statsPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "stats")
 	d.Title = "站点统计 - " + d.Site.Name
 	d.Description = "这个站点的一些数字：文章、评论、浏览量、友链与瞬间"
@@ -368,6 +415,9 @@ func (s *Server) momentsPage(w http.ResponseWriter, r *http.Request) {
 		s.page404(w, r, "页面不存在")
 		return
 	}
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	page := pageParam(r)
 	per := s.settingIntValue("moments_per_page", 10)
 	moments, total := s.DB.Moments(page, per, false)
@@ -386,6 +436,9 @@ func (s *Server) momentsPage(w http.ResponseWriter, r *http.Request) {
 
 // photosPage 照片墙。
 func (s *Server) photosPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	d := s.baseData(r, "photos")
 	groups := s.photos()
 	total := 0
@@ -402,6 +455,9 @@ func (s *Server) photosPage(w http.ResponseWriter, r *http.Request) {
 
 // aboutPage 关于。
 func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
+	if s.serveCachedPage(w, r, cacheList) {
+		return
+	}
 	cfg := s.cfg(r)
 	d := s.baseData(r, "about")
 	d.AboutHTML = s.aboutHTML(cfg)

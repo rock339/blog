@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -15,11 +14,6 @@ import (
 
 	"github.com/quvyn/blog/internal/store"
 	"github.com/quvyn/blog/internal/util"
-)
-
-const (
-	footerQuoteToken = "__QV_FOOTER_QUOTE__"
-	footerTimeToken  = "__QV_QUERY_TIME__"
 )
 
 type ctxKey string
@@ -33,10 +27,36 @@ const (
 
 const (
 	cookieSession = "qv_session"
-	cookieVoter   = "qv_voter"
 )
 
-// renderPage 渲染 HTML，并按需读写页面缓存。
+// serveCachedPage 在 handler 最前面尝试命中页面缓存；命中时不再加载任何业务数据。
+func (s *Server) serveCachedPage(w http.ResponseWriter, r *http.Request, cacheKind int) bool {
+	if cacheKind == cacheNone {
+		return false
+	}
+	return s.serveCachedBody(w, r, "text/html; charset=utf-8")
+}
+
+func acceptsGzip(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip")
+}
+
+func addVary(h http.Header, value string) {
+	for _, v := range h.Values("Vary") {
+		for _, part := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), value) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", value)
+}
+
+func formatElapsed(d time.Duration) string {
+	return fmt.Sprintf("%.2f ms", float64(d.Microseconds())/1000)
+}
+
+// renderPage 渲染 HTML 并按需写入页面缓存（缓存命中已在 handler 前置处理）。
 func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, tpl string, data *PageData, cacheKind, status int) {
 	start, _ := r.Context().Value(ctxStart).(time.Time)
 	if start.IsZero() {
@@ -44,13 +64,12 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, tpl string, 
 	}
 	if cacheKind == cacheNone {
 		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
-	} else if body, ok := s.cacheGet(r); ok {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("X-Cache", "HIT")
-		w.WriteHeader(status)
-		_, _ = w.Write(s.injectFooter(body, time.Since(start)))
-		return
 	}
+	data.FooterQuote = s.randomFooterQuote()
+	if data.FooterQuote == "" {
+		data.FooterQuote = defaultQuotes[0].Text
+	}
+	data.FooterTime = formatElapsed(time.Since(start))
 	var buf bytes.Buffer
 	if err := s.Engine.Render(&buf, tpl, data); err != nil {
 		log.Printf("模板渲染失败 %s: %v", tpl, err)
@@ -62,28 +81,26 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, tpl string, 
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write(s.injectFooter(fallback.Bytes(), time.Since(start)))
+		_, _ = w.Write(fallback.Bytes())
 		return
 	}
+	body := buf.Bytes()
 	if status == http.StatusOK && cacheKind != cacheNone {
-		// 缓存保留占位符，命中时再注入本次耗时与随机一言。
-		s.cachePut(r, buf.Bytes(), cacheKind)
+		gz := s.cachePut(r, body, cacheKind)
+		if acceptsGzip(r) && len(gz) > 0 {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			addVary(w.Header(), "Accept-Encoding")
+			w.Header().Set("X-Cache", "MISS")
+			w.WriteHeader(status)
+			_, _ = w.Write(gz)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Cache", "MISS")
 	w.WriteHeader(status)
-	_, _ = w.Write(s.injectFooter(buf.Bytes(), time.Since(start)))
-}
-
-// injectFooter 把缓存正文中的页脚占位符替换为本次请求的耗时与随机一言。
-func (s *Server) injectFooter(body []byte, elapsed time.Duration) []byte {
-	ms := fmt.Sprintf("%.2f ms", float64(elapsed.Microseconds())/1000)
-	out := bytes.ReplaceAll(body, []byte(footerTimeToken), []byte(ms))
-	quote := s.randomFooterQuote()
-	if quote == "" {
-		quote = defaultQuotes[0].Text
-	}
-	return bytes.ReplaceAll(out, []byte(footerQuoteToken), []byte(html.EscapeString(quote)))
+	_, _ = w.Write(body)
 }
 
 // siteURL 站点地址。
@@ -218,23 +235,6 @@ func (s *Server) currentSession(r *http.Request) *store.Session {
 		return nil
 	}
 	return sess
-}
-
-func (s *Server) voterToken(w http.ResponseWriter, r *http.Request) string {
-	if c, err := r.Cookie(cookieVoter); err == nil && len(c.Value) >= 16 {
-		return util.HashString(c.Value)
-	}
-	token := util.RandomHex(16)
-	http.SetCookie(w, &http.Cookie{
-		Name:     cookieVoter,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   s.cookieSecure(r),
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   365 * 86400,
-	})
-	return util.HashString(token)
 }
 
 func sameOrigin(r *http.Request) bool {

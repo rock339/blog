@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -15,18 +17,33 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type cacheEntry struct {
 	body    []byte
+	gz      []byte
 	expires time.Time
+}
+
+// gzipBytes 压缩一份响应体；压缩失败时返回 nil，调用方回退为明文输出。
+func gzipBytes(data []byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(data); err != nil {
+		return nil
+	}
+	if err := zw.Close(); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 type pageCache struct {
 	dir     string
-	enabled bool
-	disk    bool
+	enabled atomic.Bool
+	disk    atomic.Bool
 	mu      sync.RWMutex
 	mem     map[string]cacheEntry
 }
@@ -36,16 +53,12 @@ func newPageCache(dir string) *pageCache {
 }
 
 func (c *pageCache) Configure(enabled, disk bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.enabled = enabled
-	c.disk = disk
+	c.enabled.Store(enabled)
+	c.disk.Store(disk)
 }
 
 func (c *pageCache) Enabled() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.enabled
+	return c.enabled.Load()
 }
 
 // 只把白名单参数纳入缓存键，避免任意 query 生成无限缓存文件
@@ -107,67 +120,114 @@ func (c *pageCache) filename(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *pageCache) Get(key string) ([]byte, bool) {
+func (c *pageCache) Get(key string) ([]byte, []byte, bool) {
 	c.mu.RLock()
 	e, ok := c.mem[key]
 	c.mu.RUnlock()
 	if ok {
 		if time.Now().Before(e.expires) {
-			return e.body, true
+			return e.body, e.gz, true
 		}
 		c.mu.Lock()
 		delete(c.mem, key)
 		c.mu.Unlock()
 	}
-	if !c.disk {
-		return nil, false
+	if !c.disk.Load() {
+		return nil, nil, false
 	}
 	name := c.filename(key)
 	body, err := os.ReadFile(filepath.Join(c.dir, name+".html"))
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	metaRaw, err := os.ReadFile(filepath.Join(c.dir, name+".meta"))
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	var meta struct {
 		Expires int64  `json:"expires"`
 		Key     string `json:"key"`
 	}
 	if json.Unmarshal(metaRaw, &meta) != nil || meta.Expires < time.Now().Unix() {
-		_ = os.Remove(filepath.Join(c.dir, name+".html"))
-		_ = os.Remove(filepath.Join(c.dir, name+".meta"))
-		return nil, false
+		removeCacheFiles(c.dir, name)
+		return nil, nil, false
+	}
+	var gz []byte
+	if raw, err := os.ReadFile(filepath.Join(c.dir, name+".gz")); err == nil {
+		gz = raw
+	} else if len(body) >= gzipMinSize {
+		// 兼容旧版缓存文件：补齐预压缩副本，避免每次命中重新压缩。
+		if gz = gzipBytes(body); gz != nil {
+			_ = writeCacheFile(c.dir, name+".gz", gz)
+		}
 	}
 	c.mu.Lock()
-	c.mem[key] = cacheEntry{body: body, expires: time.Unix(meta.Expires, 0)}
+	if _, exists := c.mem[key]; !exists && len(c.mem) >= maxCacheEntries {
+		c.evictLocked()
+	}
+	c.mem[key] = cacheEntry{body: body, gz: gz, expires: time.Unix(meta.Expires, 0)}
 	c.mu.Unlock()
-	return body, true
+	return body, gz, true
 }
 
-func (c *pageCache) Set(key string, body []byte, ttl time.Duration) {
+// Set 写入页面缓存并同步生成 gzip 副本，返回压缩后的字节供本次响应复用。
+func (c *pageCache) Set(key string, body []byte, ttl time.Duration) []byte {
 	if ttl <= 0 || len(body) == 0 || len(body) > 4<<20 {
-		return
+		return nil
+	}
+	var gz []byte
+	if len(body) >= gzipMinSize {
+		gz = gzipBytes(body)
 	}
 	expires := time.Now().Add(ttl)
 	c.mu.Lock()
 	if _, ok := c.mem[key]; !ok && len(c.mem) >= maxCacheEntries {
 		c.evictLocked()
 	}
-	c.mem[key] = cacheEntry{body: body, expires: expires}
+	c.mem[key] = cacheEntry{body: body, gz: gz, expires: expires}
 	c.mu.Unlock()
-	if !c.disk {
-		return
+	if !c.disk.Load() {
+		return gz
 	}
 	name := c.filename(key)
-	tmp := filepath.Join(c.dir, name+".tmp")
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return
+	if err := writeCacheFile(c.dir, name+".html", body); err != nil {
+		return gz
 	}
-	_ = os.Rename(tmp, filepath.Join(c.dir, name+".html"))
+	if len(gz) > 0 {
+		_ = writeCacheFile(c.dir, name+".gz", gz)
+	}
 	meta, _ := json.Marshal(map[string]any{"expires": expires.Unix(), "key": key})
-	_ = os.WriteFile(filepath.Join(c.dir, name+".meta"), meta, 0o644)
+	_ = writeCacheFile(c.dir, name+".meta", meta)
+	return gz
+}
+
+// writeCacheFile 先写唯一临时文件再原子重命名，避免并发写同一 key 时互相覆盖。
+func writeCacheFile(dir, target string, data []byte) error {
+	tmp, err := os.CreateTemp(dir, target+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, filepath.Join(dir, target)); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+func removeCacheFiles(dir, base string) {
+	for _, ext := range []string{".html", ".meta", ".gz", ".tmp"} {
+		_ = os.Remove(filepath.Join(dir, base+ext))
+	}
 }
 
 // evictLocked 先清掉过期条目；仍然超限时淘汰最早过期的四分之一。
@@ -205,9 +265,62 @@ func (c *pageCache) Clear() {
 		return
 	}
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".html") || strings.HasSuffix(e.Name(), ".meta") || strings.HasSuffix(e.Name(), ".tmp") {
-			_ = os.Remove(filepath.Join(c.dir, e.Name()))
+		name := e.Name()
+		if strings.HasSuffix(name, ".html") || strings.HasSuffix(name, ".meta") ||
+			strings.HasSuffix(name, ".tmp") || strings.HasSuffix(name, ".gz") {
+			_ = os.Remove(filepath.Join(c.dir, name))
 		}
+	}
+}
+
+// cacheKeyHasPath 判断缓存键是否属于给定路径（含查询串变体），避免 /moments 误伤 /moments-xxx。
+func cacheKeyHasPath(key, path string) bool {
+	if key == path {
+		return true
+	}
+	if !strings.HasPrefix(key, path) {
+		return false
+	}
+	rest := key[len(path)]
+	return rest == '?' || rest == '/'
+}
+
+// InvalidatePath 只失效给定路径下的页面缓存（内存 + 磁盘）。
+// 面向前台局部写操作（如瞬间点赞），避免整站缓存被重复清空。
+func (c *pageCache) InvalidatePath(path string) {
+	c.mu.Lock()
+	for k := range c.mem {
+		if cacheKeyHasPath(k, path) {
+			delete(c.mem, k)
+		}
+	}
+	c.mu.Unlock()
+	if !c.disk.Load() {
+		return
+	}
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".meta") {
+			continue
+		}
+		metaPath := filepath.Join(c.dir, e.Name())
+		raw, err := os.ReadFile(metaPath)
+		if err != nil {
+			continue
+		}
+		var meta struct {
+			Key string `json:"key"`
+		}
+		if json.Unmarshal(raw, &meta) != nil || !cacheKeyHasPath(meta.Key, path) {
+			continue
+		}
+		base := strings.TrimSuffix(e.Name(), ".meta")
+		_ = os.Remove(metaPath)
+		_ = os.Remove(filepath.Join(c.dir, base+".html"))
+		_ = os.Remove(filepath.Join(c.dir, base+".gz"))
 	}
 }
 
@@ -271,8 +384,7 @@ func (c *pageCache) cleanExpiredDisk(now time.Time) {
 		}
 		if now.Unix() > meta.Expires+60 {
 			base := strings.TrimSuffix(e.Name(), ".meta")
-			_ = os.Remove(metaPath)
-			_ = os.Remove(filepath.Join(c.dir, base+".html"))
+			removeCacheFiles(c.dir, base)
 		}
 	}
 }
@@ -282,6 +394,58 @@ func (s *Server) PurgeCache() {
 	s.cache.Clear()
 	s.derived.Clear()
 	log.Printf("页面缓存已清空")
+}
+
+// invalidateCommentCaches 评论变更后只失效受影响页面与轻量派生数据，
+// 不清空整站页面缓存，也不重算 Stats/Tags 等重型派生缓存。
+func (s *Server) invalidateCommentCaches(postID, momentID int64) {
+	posts := map[int64]bool{}
+	moments := map[int64]bool{}
+	if postID > 0 {
+		posts[postID] = true
+	}
+	if momentID > 0 {
+		moments[momentID] = true
+	}
+	s.invalidateCommentTargets(posts, moments)
+}
+
+func (s *Server) invalidateCommentTargets(posts, moments map[int64]bool) {
+	for id := range posts {
+		idStr := strconv.FormatInt(id, 10)
+		s.cache.InvalidatePath("/post/" + idStr)
+		if p, err := s.DB.PostByID(id); err == nil && p.Slug != "" && p.Slug != idStr {
+			s.cache.InvalidatePath("/post/" + p.Slug)
+		}
+	}
+	if len(moments) > 0 {
+		s.cache.InvalidatePath("/moments")
+	}
+	// 首页/列表卡片含评论数，统计页含评论总数，侧栏含最新评论。
+	s.cache.InvalidatePath("/")
+	s.cache.InvalidatePath("/posts")
+	s.cache.InvalidatePath("/stats")
+	s.derived.Delete("recent_comments")
+	s.derived.Delete("upload_refs")
+}
+
+// invalidateCommentIDs 按评论 ID 集合失效其所属内容的缓存。
+func (s *Server) invalidateCommentIDs(ids []int64) {
+	posts := map[int64]bool{}
+	moments := map[int64]bool{}
+	for _, id := range ids {
+		c, err := s.DB.CommentByID(id)
+		if err != nil {
+			continue
+		}
+		if c.PostID > 0 {
+			posts[c.PostID] = true
+		}
+		if c.MomentID > 0 {
+			moments[c.MomentID] = true
+		}
+	}
+	s.invalidateCommentTargets(posts, moments)
 }
 
 // derivedCache 缓存站点级派生数据（侧栏统计、照片聚合等）。
@@ -325,6 +489,12 @@ func (c *derivedCache) Clear() {
 	c.mu.Unlock()
 }
 
+func (c *derivedCache) Delete(key string) {
+	c.mu.Lock()
+	delete(c.m, key)
+	c.mu.Unlock()
+}
+
 func (s *Server) cacheJanitor(ctx context.Context) {
 	stop := make(chan struct{})
 	go func() {
@@ -334,23 +504,41 @@ func (s *Server) cacheJanitor(ctx context.Context) {
 	s.cache.janitor(stop)
 }
 
-// 缓存命中辅助。
-func (s *Server) cacheGet(r *http.Request) ([]byte, bool) {
+// serveCachedBody 尝试直接输出页面缓存（支持预压缩），命中返回 true。
+func (s *Server) serveCachedBody(w http.ResponseWriter, r *http.Request, contentType string) bool {
 	if !s.cache.Enabled() || r.Method != http.MethodGet || !cacheableRequest(r) {
-		return nil, false
+		return false
 	}
-	return s.cache.Get(s.cache.key(r))
+	body, gz, ok := s.cache.Get(s.cache.key(r))
+	if !ok {
+		return false
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.Header().Set("X-Cache", "HIT")
+	addVary(w.Header(), "Accept-Encoding")
+	if acceptsGzip(r) && len(gz) > 0 {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(gz)
+		return true
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+	return true
 }
 
-func (s *Server) cachePut(r *http.Request, body []byte, kind int) {
+// cachePut 写入页面缓存，返回预先压缩好的 gzip 字节（未压缩或缓存关闭时为 nil）。
+func (s *Server) cachePut(r *http.Request, body []byte, kind int) []byte {
 	if !s.cache.Enabled() || r.Method != http.MethodGet || !cacheableRequest(r) {
-		return
+		return nil
 	}
 	ttl := s.cacheTTL(kind, s.cfg(r))
 	if ttl <= 0 {
-		return
+		return nil
 	}
-	s.cache.Set(s.cache.key(r), body, ttl)
+	return s.cache.Set(s.cache.key(r), body, ttl)
 }
 
 func clientIP(r *http.Request) string {

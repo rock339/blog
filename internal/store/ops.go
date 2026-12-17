@@ -109,21 +109,9 @@ func (db *DB) AILogs(page, perPage int, scene string) ([]AILog, int) {
 	return list, total
 }
 
-// RateAllow 简易滑动窗口限流。
+// RateAllow 简易滑动窗口限流（进程内计数，不写数据库）。
 func (db *DB) RateAllow(bucket, key string, limit int, window time.Duration) bool {
-	if limit <= 0 {
-		return false
-	}
-	now := float64(time.Now().Unix())
-	_, _ = db.sql.Exec(`DELETE FROM rate_events WHERE bucket=? AND key=? AND ts < ?`, bucket, key, now-window.Seconds()*2)
-	var n int
-	_ = db.sql.QueryRow(`SELECT COUNT(*) FROM rate_events WHERE bucket=? AND key=? AND ts >= ?`,
-		bucket, key, now-window.Seconds()).Scan(&n)
-	if n >= limit {
-		return false
-	}
-	_, _ = db.sql.Exec(`INSERT INTO rate_events(bucket,key,ts) VALUES(?,?,?)`, bucket, key, now)
-	return true
+	return db.limiter.allow(bucket, key, limit, window)
 }
 
 // OSSObject 记录已同步对象。

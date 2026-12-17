@@ -80,7 +80,7 @@ func (s *Server) recordAIVerdict(id int64, verdict, reason string) {
 	switch verdict {
 	case "approve":
 		_ = s.DB.SetCommentStatus([]int64{id}, "approved")
-		s.PurgeCache()
+		s.invalidateCommentIDs([]int64{id})
 	case "reject":
 		_ = s.DB.SetCommentStatus([]int64{id}, "rejected")
 	}
@@ -120,7 +120,7 @@ func (s *Server) aiModerate(c *store.Comment, p *store.Post) {
 	}
 	if reply, err := s.AI.ReplyComment(ctx, c, title, ""); err == nil && reply != "" {
 		if _, err := s.aiReplyTo(c, reply); err == nil {
-			s.PurgeCache()
+			s.invalidateCommentCaches(c.PostID, c.MomentID)
 		}
 	}
 }

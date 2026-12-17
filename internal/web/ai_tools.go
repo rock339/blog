@@ -261,7 +261,7 @@ func (r aiToolRunner) RunTool(ctx context.Context, name string, raw json.RawMess
 		if err := r.s.DB.SetCommentStatus(in.IDs, in.Status); err != nil {
 			return "", fmt.Errorf("更新失败")
 		}
-		r.s.PurgeCache()
+		r.s.invalidateCommentIDs(in.IDs)
 		r.s.DB.AddAudit("AI", "ai_comment_status", "comment", in.IDs[0], fmt.Sprintf("AI 将 %d 条评论改为 %s", len(in.IDs), in.Status), "")
 		return fmt.Sprintf("已把 %d 条评论设为 %s。", len(in.IDs), in.Status), nil
 

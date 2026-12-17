@@ -39,6 +39,14 @@ func HashString(s string) string {
 
 var slugInvalid = regexp.MustCompile(`[^\p{Han}a-zA-Z0-9]+`)
 
+var (
+	plainImageRe   = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	plainLinkRe    = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	plainHeadingRe = regexp.MustCompile(`(?m)^#{1,6}\s*`)
+	plainQuoteRe   = regexp.MustCompile(`(?m)^>\s?`)
+	plainTagRe     = regexp.MustCompile(`<[^>]+>`)
+)
+
 // Slugify 生成 URL 别名（保留中文）。
 func Slugify(s string) string {
 	s = strings.TrimSpace(strings.ToLower(s))
@@ -222,11 +230,11 @@ func PlainText(md string) string {
 	for _, r := range replacements {
 		s = strings.ReplaceAll(s, r.old, r.new)
 	}
-	s = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`).ReplaceAllString(s, " ")
-	s = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`).ReplaceAllString(s, "$1")
-	s = regexp.MustCompile(`(?m)^#{1,6}\s*`).ReplaceAllString(s, "")
-	s = regexp.MustCompile(`(?m)^>\s?`).ReplaceAllString(s, "")
-	s = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(s, " ")
+	s = plainImageRe.ReplaceAllString(s, " ")
+	s = plainLinkRe.ReplaceAllString(s, "$1")
+	s = plainHeadingRe.ReplaceAllString(s, "")
+	s = plainQuoteRe.ReplaceAllString(s, "")
+	s = plainTagRe.ReplaceAllString(s, " ")
 	s = strings.Join(strings.Fields(s), " ")
 	return s
 }

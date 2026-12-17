@@ -69,7 +69,6 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 type commentInput struct {
 	PostID        int64  `json:"post_id"`
 	MomentID      int64  `json:"moment_id"`
-	ProjectID     int64  `json:"project_id"`
 	ParentID      int64  `json:"parent_id"`
 	Author        string `json:"author"`
 	Email         string `json:"email"`
@@ -104,10 +103,6 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
-	if !s.DB.RateAllow("comment", ip, 1, time.Duration(setting.Int(cfg, "comment_cooldown", 20))*time.Second) {
-		failJSON(w, http.StatusTooManyRequests, "评论太快了，请稍后再试")
-		return
-	}
 	content := strings.TrimSpace(in.Content)
 	if len([]rune(content)) < 2 {
 		failJSON(w, http.StatusBadRequest, "评论内容太短")
@@ -162,7 +157,7 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.PostID == 0 && in.MomentID == 0 && in.ProjectID == 0 {
+	if in.PostID == 0 && in.MomentID == 0 {
 		failJSON(w, http.StatusBadRequest, "缺少评论目标")
 		return
 	}
@@ -171,6 +166,10 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		parent, err := s.DB.CommentByID(parentID)
 		if err != nil || parent.Status != "approved" || parent.DeletedAt != "" {
 			failJSON(w, http.StatusBadRequest, "回复的评论不存在")
+			return
+		}
+		if parent.PostID != in.PostID || parent.MomentID != in.MomentID || parent.ProjectID != 0 {
+			failJSON(w, http.StatusBadRequest, "回复的评论不属于当前内容")
 			return
 		}
 	}
@@ -194,10 +193,14 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 	if identity != nil && identity.Author != "" && email != "" {
 		author = identity.Author
 	}
+	// 只有通过全部校验、即将落库的评论才消耗限流配额，避免无效请求误伤后续合法提交。
+	if !s.DB.RateAllow("comment", ip, 1, time.Duration(setting.Int(cfg, "comment_cooldown", 20))*time.Second) {
+		failJSON(w, http.StatusTooManyRequests, "评论太快了，请稍后再试")
+		return
+	}
 	comment := &store.Comment{
 		PostID:     in.PostID,
 		MomentID:   in.MomentID,
-		ProjectID:  in.ProjectID,
 		ParentID:   parentID,
 		Author:     author,
 		Email:      email,
@@ -218,7 +221,10 @@ func (s *Server) submitComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.DB.UpsertIdentity(hash, email, author)
-	s.PurgeCache()
+	s.derived.Delete("upload_refs")
+	if status == "approved" && !comment.Private {
+		s.invalidateCommentCaches(comment.PostID, comment.MomentID)
+	}
 	s.goSafe("ipLocation", func() { s.fillIPLocation(comment.ID, ip) })
 	s.afterComment(r, comment, post)
 	msg := "评论已发布"
@@ -261,13 +267,15 @@ func (s *Server) likeMoment(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "参数错误")
 		return
 	}
-	voter := s.voterToken(w, r)
-	if !s.DB.RateAllow("moment-like", voter, 30, time.Hour) {
+	// 限流键必须使用服务端可推导的身份（IP）。旧实现用浏览器 Cookie 派生投票键，
+	// 客户端不带 Cookie / 每次换 Cookie 即可完全绕过限流。
+	if !s.DB.RateAllow("moment-like", clientIP(r), 30, time.Hour) {
 		failJSON(w, http.StatusTooManyRequests, "操作太频繁")
 		return
 	}
-	okJSON(w, map[string]any{"likes": s.DB.LikeMoment(id)})
-	s.PurgeCache()
+	likes := s.DB.LikeMoment(id)
+	s.cache.InvalidatePath("/moments")
+	okJSON(w, map[string]any{"likes": likes})
 }
 
 // uploadCommentImage 评论图片上传。
@@ -352,6 +360,7 @@ func (s *Server) uploadCommentImage(w http.ResponseWriter, r *http.Request) {
 		name = filepath.Base(converted)
 	}
 	sub := "comment/" + time.Now().Format("200601")
+	s.invalidateUploadsCache()
 	url := "/uploads/" + sub + "/" + name
 	if s.OSS.Enabled() {
 		s.goSafe("ossUpload", func() { _ = s.OSS.Upload(filepath.Join(dir, name), sub+"/"+name) })
@@ -495,8 +504,8 @@ func feedCDATA(s string) string {
 func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	if body, ok := s.cacheGet(r); ok {
-		_, _ = w.Write(body)
+	addVary(w.Header(), "Accept-Encoding")
+	if s.serveCachedBody(w, r, "") {
 		return
 	}
 	opt := s.feedOptions(s.cfg(r))
@@ -539,7 +548,12 @@ func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString("</channel></rss>")
 	body := []byte(b.String())
-	s.cachePut(r, body, cacheFeed)
+	gz := s.cachePut(r, body, cacheFeed)
+	if acceptsGzip(r) && len(gz) > 0 {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(gz)
+		return
+	}
 	_, _ = w.Write(body)
 }
 
@@ -547,8 +561,8 @@ func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	if body, ok := s.cacheGet(r); ok {
-		_, _ = w.Write(body)
+	addVary(w.Header(), "Accept-Encoding")
+	if s.serveCachedBody(w, r, "") {
 		return
 	}
 	opt := s.feedOptions(s.cfg(r))
@@ -595,7 +609,12 @@ func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString("</feed>")
 	body := []byte(b.String())
-	s.cachePut(r, body, cacheFeed)
+	gz := s.cachePut(r, body, cacheFeed)
+	if acceptsGzip(r) && len(gz) > 0 {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(gz)
+		return
+	}
 	_, _ = w.Write(body)
 }
 
@@ -603,8 +622,8 @@ func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	if body, ok := s.cacheGet(r); ok {
-		_, _ = w.Write(body)
+	addVary(w.Header(), "Accept-Encoding")
+	if s.serveCachedBody(w, r, "") {
 		return
 	}
 	site := s.siteInfo()
@@ -633,7 +652,12 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString("</urlset>")
 	body := []byte(b.String())
-	s.cachePut(r, body, cacheFeed)
+	gz := s.cachePut(r, body, cacheFeed)
+	if acceptsGzip(r) && len(gz) > 0 {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(gz)
+		return
+	}
 	_, _ = w.Write(body)
 }
 
