@@ -417,6 +417,7 @@ type momentPayload struct {
 	Tags     []string `json:"tags"`
 	Location string   `json:"location"`
 	Private  bool     `json:"private"`
+	Pinned   bool     `json:"pinned"`
 	Status   string   `json:"status"`
 }
 
@@ -434,7 +435,7 @@ func (s *Server) adminMomentSave(w http.ResponseWriter, r *http.Request) {
 	}
 	m := &store.Moment{
 		ID: in.ID, Content: in.Content, Images: in.Images, Tags: in.Tags,
-		Location: in.Location, Private: in.Private, Status: in.Status,
+		Location: in.Location, Private: in.Private, Pinned: in.Pinned, Status: in.Status,
 	}
 	if err := s.db(r).SaveMoment(m); err != nil {
 		failJSON(w, http.StatusInternalServerError, "保存失败")

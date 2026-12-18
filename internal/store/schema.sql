@@ -216,12 +216,43 @@ CREATE TABLE IF NOT EXISTS moments (
     tags       TEXT NOT NULL DEFAULT '[]',
     location   TEXT NOT NULL DEFAULT '',
     is_private INTEGER NOT NULL DEFAULT 0,
+    pinned     INTEGER NOT NULL DEFAULT 0,
     likes      INTEGER NOT NULL DEFAULT 0,
     status     TEXT NOT NULL DEFAULT 'published',
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_moments_time ON moments (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    category     TEXT NOT NULL DEFAULT '',
+    amount       REAL NOT NULL DEFAULT 0,
+    currency     TEXT NOT NULL DEFAULT 'CNY',
+    cycle        TEXT NOT NULL DEFAULT 'monthly',
+    next_due     TEXT NOT NULL DEFAULT '',
+    remind_days  INTEGER NOT NULL DEFAULT 3,
+    notes        TEXT NOT NULL DEFAULT '',
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    created_at   TEXT NOT NULL DEFAULT '',
+    updated_at   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_due ON subscriptions (enabled, next_due);
+
+CREATE TABLE IF NOT EXISTS todos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT NOT NULL,
+    done       INTEGER NOT NULL DEFAULT 0,
+    priority   TEXT NOT NULL DEFAULT 'normal',
+    due_date   TEXT NOT NULL DEFAULT '',
+    moment_id  INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    done_at    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_todos_done ON todos (done, due_date, id);
+CREATE INDEX IF NOT EXISTS idx_todos_moment ON todos (moment_id);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,

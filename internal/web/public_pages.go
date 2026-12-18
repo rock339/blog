@@ -477,10 +477,13 @@ func (s *Server) momentsPage(w http.ResponseWriter, r *http.Request) {
 	moments, total := s.db(r).Moments(page, per, false)
 	d := s.baseData(r, "moments")
 	d.Moments = moments
-	d.MomentComments = map[int64][]*store.Comment{}
+	d.MomentHTML = make(map[int64]template.HTML, len(moments))
+	ids := make([]int64, 0, len(moments))
 	for _, m := range moments {
-		d.MomentComments[m.ID] = s.db(r).CommentsForMoment(m.ID)
+		d.MomentHTML[m.ID] = template.HTML(s.renderMarkdown(m.Content).HTML)
+		ids = append(ids, m.ID)
 	}
+	d.MomentComments = s.db(r).CommentsForMoments(ids)
 	d.Pagination = pagination(r, page, per, total)
 	d.Title = "瞬间 - " + d.Site.Name
 	d.Description = "碎片化的记录与近况"

@@ -16,13 +16,14 @@
           <span>{{date .CreatedAt "2006/01"}}</span>
         </div>
         <div class="moment-main">
-          <div class="moment-body">{{.Content}}</div>
+          <div class="moment-body is-md">{{if index $.MomentHTML .ID}}{{index $.MomentHTML .ID}}{{else}}{{.Content}}{{end}}</div>
           {{if .Images}}
           <div class="moment-images count-{{len .Images}}">
             {{range .Images}}<img src="{{.}}" alt="" loading="lazy">{{end}}
           </div>
           {{end}}
           <div class="moment-meta">
+            {{if .Pinned}}<span class="moment-pin">置顶</span>{{end}}
             {{if .Location}}<span><svg class="icon icon-xs"><use href="#i-map"></use></svg>{{.Location}}</span>{{end}}
             {{range .Tags}}<a class="chip chip-ghost" href="/tag/{{.}}">#{{.}}</a>{{end}}
             <span class="moment-time">{{date .CreatedAt "15:04"}}</span>

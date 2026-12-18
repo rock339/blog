@@ -207,6 +207,7 @@ var Fields = []Field{
 	boolean("bark_event_post_removed", "推送：文章删除", "notify", "0"),
 	boolean("bark_event_visibility_change", "推送：文章可见性变化", "notify", "0"),
 	boolean("bark_event_link_apply", "推送：友链申请", "notify", "0"),
+	boolean("bark_event_subscription_due", "推送：订阅到期提醒", "notify", "1"),
 
 	// 页面静态缓存
 	boolean("cache_enabled", "启用页面缓存", "system", "1"),

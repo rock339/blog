@@ -150,6 +150,7 @@ type PageData struct {
 
 	Moments        []store.Moment
 	Moment         *store.Moment
+	MomentHTML     map[int64]template.HTML
 	MomentComments map[int64][]*store.Comment
 
 	Photos     []PhotoGroup

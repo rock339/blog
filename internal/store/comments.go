@@ -90,11 +90,20 @@ func (db *DB) CommentsForPost(postID int64) ([]*Comment, int) {
 	return roots, len(roots)
 }
 
-// CommentsForMoment 瞬间评论。
-func (db *DB) CommentsForMoment(momentID int64) []*Comment {
-	return pointers(queryList(db, `SELECT `+commentColumns+commentJoin+`
-		WHERE c.moment_id=? AND c.status='approved' AND c.is_private=0 AND c.deleted_at IS NULL
-		ORDER BY c.created_at ASC, c.id ASC`, scanComment, momentID))
+// CommentsForMoments 批量加载多条瞬间的已通过评论，按瞬间 ID 分组。
+func (db *DB) CommentsForMoments(momentIDs []int64) map[int64][]*Comment {
+	out := make(map[int64][]*Comment, len(momentIDs))
+	if len(momentIDs) == 0 {
+		return out
+	}
+	ph, args := whereIn(momentIDs)
+	all := pointers(queryList(db, `SELECT `+commentColumns+commentJoin+`
+		WHERE c.moment_id IN (`+ph+`) AND c.status='approved' AND c.is_private=0 AND c.deleted_at IS NULL
+		ORDER BY c.created_at ASC, c.id ASC`, scanComment, args...))
+	for _, c := range all {
+		out[c.MomentID] = append(out[c.MomentID], c)
+	}
+	return out
 }
 
 // CommentByID 查询单条评论。

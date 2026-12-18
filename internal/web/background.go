@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/quvyn/blog/internal/ipdb"
@@ -54,8 +55,26 @@ func (s *Server) cleanupLoop(ctx context.Context) {
 			s.DB.CleanupSessions()
 			s.DB.CleanupCaptcha()
 			s.autoBackup()
+			s.remindSubscriptions()
 		}
 	}
+}
+
+// remindSubscriptions 每日检查一次即将到期 / 已逾期的订阅并推送提醒。
+func (s *Server) remindSubscriptions() {
+	today := time.Now().Format("2006-01-02")
+	if s.DB.Setting("sub_remind_last") == today {
+		return
+	}
+	due := s.DB.DueSubscriptions(today)
+	if len(due) > 0 {
+		names := make([]string, 0, len(due))
+		for _, sub := range due {
+			names = append(names, sub.Name+"("+sub.NextDue+")")
+		}
+		s.Bark.NotifyEvent("subscription_due", "订阅即将到期", strings.Join(names, "、"), "", 0)
+	}
+	_ = s.DB.SetSettings(map[string]string{"sub_remind_last": today})
 }
 
 // ipLocation 查询 IP 归属地（内网直判，其余走离线库）。

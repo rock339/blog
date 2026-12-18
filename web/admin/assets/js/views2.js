@@ -8,7 +8,7 @@
   Views['view-moments'] = {
     mixins: [mixin],
     data: function () {
-      return { items: [], total: 0, loading: true, modal: false, editingId: 0, form: { content: '', images: [], tags: [], location: '', private: false, status: 'published' }, tagsText: '' };
+      return { items: [], total: 0, loading: true, modal: false, editingId: 0, form: { content: '', images: [], tags: [], location: '', private: false, pinned: false, status: 'published' }, tagsText: '' };
     },
     mounted: function () { this.load(); },
     methods: {
@@ -23,13 +23,13 @@
       },
       openNew: function () {
         this.editingId = 0;
-        this.form = { content: '', images: [], tags: [], location: '', private: false, status: 'published' };
+        this.form = { content: '', images: [], tags: [], location: '', private: false, pinned: false, status: 'published' };
         this.tagsText = '';
         this.modal = true;
       },
       openEdit: function (m) {
         this.editingId = m.id;
-        this.form = { content: m.content, images: (m.images || []).slice(), tags: (m.tags || []).slice(), location: m.location, private: !!m.private, status: m.status };
+        this.form = { content: m.content, images: (m.images || []).slice(), tags: (m.tags || []).slice(), location: m.location, private: !!m.private, pinned: !!m.pinned, status: m.status };
         this.tagsText = (m.tags || []).join(', ');
         this.modal = true;
       },
@@ -72,6 +72,7 @@
           </div>
           <div class="cell-sub" style="margin-top:10px">{{fmtDate(m.created_at)}} · 赞 {{m.likes}} · 评论 {{m.comments}}<span v-if="m.location"> · {{m.location}}</span></div>
           <div style="display:flex;gap:8px;margin-top:10px">
+            <span class="badge" v-if="m.pinned">置顶</span>
             <span class="badge" v-if="m.private">私密</span>
             <span class="badge info" v-for="t in m.tags" :key="t">#{{t}}</span>
             <div class="spacer" style="flex:1"></div>
@@ -82,7 +83,7 @@
         <div v-if="!items.length" class="card empty" style="grid-column:1/-1"><strong>还没有瞬间</strong>记录一些碎片吧</div>
       </div>
       <admin-modal v-if="modal" :title="editingId ? '编辑瞬间' : '发布瞬间'" wide @close="modal=false">
-        <div class="field"><label>内容</label><textarea v-model="form.content" rows="5" placeholder="此刻的想法…"></textarea></div>
+        <div class="field"><label>内容（支持 Markdown、#标签，- [ ] 任务会同步为待办）</label><textarea v-model="form.content" rows="5" placeholder="此刻的想法…"></textarea></div>
         <div class="field" style="margin-top:12px"><label>图片</label>
           <div style="display:flex;flex-wrap:wrap;gap:8px">
             <div v-for="(img, i) in form.images" :key="i" style="position:relative;width:76px;height:76px"><img :src="img" style="width:100%;height:100%;object-fit:cover;border-radius:8px"><button class="btn-link danger" style="position:absolute;right:2px;top:2px" @click="removeImage(i)">×</button></div>
@@ -94,6 +95,7 @@
           <div class="field"><label>位置</label><input type="text" v-model="form.location"></div>
         </div>
         <label class="switch" style="margin-top:12px"><input type="checkbox" v-model="form.private"><span class="track"></span>仅自己可见</label>
+        <label class="switch" style="margin-top:12px;margin-left:16px"><input type="checkbox" v-model="form.pinned"><span class="track"></span>置顶</label>
         <template #foot><button class="btn" @click="modal=false">取消</button><button class="btn btn-primary" @click="save">保存</button></template>
       </admin-modal>
     </div>`
@@ -583,6 +585,176 @@
           <tr v-if="!orphans || !orphans.length"><td colspan="3" class="empty">没有发现孤儿文件</td></tr>
         </tbody></table></div>
       </div>
+    </div>`
+  };
+
+  /* ---------------- 订阅管理 ---------------- */
+  var cycleOptions = [['monthly', '每月'], ['yearly', '每年'], ['quarterly', '每季'], ['weekly', '每周'], ['daily', '每日'], ['once', '一次性']];
+  var priorityOptions = [['high', '高'], ['normal', '普通'], ['low', '低']];
+  function optionText(options, value) {
+    for (var i = 0; i < options.length; i++) {
+      if (options[i][0] === value) return options[i][1];
+    }
+    return value;
+  }
+  Views['view-subscriptions'] = {
+    mixins: [mixin],
+    data: function () {
+      return { items: [], summary: {}, loading: true, modal: false, form: null, cycles: cycleOptions };
+    },
+    mounted: function () { this.load(); },
+    methods: {
+      load: async function () {
+        this.loading = true;
+        try {
+          var res = await this.api().get('/subscriptions');
+          this.items = res.items || [];
+          this.summary = res.summary || {};
+        } catch (e) { this.notify(e.message, 'error'); }
+        finally { this.loading = false; }
+      },
+      cycleText: function (c) { return optionText(cycleOptions, c); },
+      openNew: function () {
+        this.form = { id: 0, name: '', category: '', amount: 0, currency: 'CNY', cycle: 'monthly', next_due: '', remind_days: 3, notes: '', enabled: true };
+        this.modal = true;
+      },
+      openEdit: function (s) { this.form = Object.assign({}, s); this.modal = true; },
+      save: async function () {
+        if (!this.form.name) { this.notify('名称必填', 'error'); return; }
+        try {
+          if (this.form.id) await this.api().put('/subscriptions/' + this.form.id, this.form);
+          else await this.api().post('/subscriptions', this.form);
+          this.notify('已保存', 'ok'); this.modal = false; this.load();
+        } catch (e) { this.notify(e.message, 'error'); }
+      },
+      toggle: async function (s) {
+        var body = Object.assign({}, s, { enabled: !s.enabled });
+        try { await this.api().put('/subscriptions/' + s.id, body); this.load(); }
+        catch (e) { this.notify(e.message, 'error'); }
+      },
+      remove: async function (s) {
+        if (!confirm('删除订阅「' + s.name + '」？')) return;
+        try { await this.api().del('/subscriptions/' + s.id); this.notify('已删除', 'ok'); this.load(); }
+        catch (e) { this.notify(e.message, 'error'); }
+      }
+    },
+    template: `<div class="stack">
+      <div class="section-title"><h2>订阅管理</h2><span class="cell-sub">共 {{summary.total || 0}} 项 · 启用 {{summary.enabled || 0}}</span><div class="spacer"></div><button class="btn btn-primary" @click="openNew">添加订阅</button></div>
+      <div class="stats stats-3">
+        <div class="stat"><div class="label">每月支出（折算）</div><div class="value">¥{{(summary.monthly || 0).toFixed(2)}}</div></div>
+        <div class="stat"><div class="label">每年支出（折算）</div><div class="value">¥{{(summary.yearly || 0).toFixed(2)}}</div></div>
+        <div class="stat"><div class="label">即将到期 / 已逾期</div><div class="value" :style="{color: 'var(--amber)'}">{{summary.due_soon || 0}}</div></div>
+      </div>
+      <div class="card">
+        <div v-if="loading" class="loading">加载中…</div>
+        <div v-else class="table-wrap"><table><thead><tr><th>名称</th><th>分类</th><th>金额</th><th>周期</th><th>下次到期</th><th>提醒</th><th>状态</th><th></th></tr></thead><tbody>
+          <tr v-for="s in items" :key="s.id">
+            <td><strong>{{s.name}}</strong><div class="cell-sub" v-if="s.notes">{{s.notes}}</div></td>
+            <td>{{s.category || '-'}}</td>
+            <td>{{s.currency}} {{s.amount}}</td>
+            <td>{{cycleText(s.cycle)}}</td>
+            <td>{{s.next_due || '-'}}</td>
+            <td>{{s.remind_days}} 天</td>
+            <td><span class="badge" :class="s.enabled ? 'ok' : ''">{{s.enabled ? '启用' : '停用'}}</span></td>
+            <td><div class="cell-actions"><button class="btn-link" @click="toggle(s)">{{s.enabled ? '停用' : '启用'}}</button><button class="btn-link" @click="openEdit(s)">编辑</button><button class="btn-link danger" @click="remove(s)">删除</button></div></td>
+          </tr>
+          <tr v-if="!items.length"><td colspan="8" class="empty"><strong>还没有订阅</strong>添加 iCloud、QQ 音乐等周期订阅</td></tr>
+        </tbody></table></div>
+      </div>
+      <admin-modal v-if="modal" :title="form.id ? '编辑订阅' : '添加订阅'" @close="modal=false">
+        <div class="form-grid">
+          <div class="field"><label>名称 *</label><input type="text" v-model="form.name" placeholder="如 iCloud+"></div>
+          <div class="field"><label>分类</label><input type="text" v-model="form.category" placeholder="云存储 / 影音 / 工具"></div>
+          <div class="field"><label>金额</label><input type="number" step="0.01" v-model.number="form.amount"></div>
+          <div class="field"><label>币种</label><input type="text" v-model="form.currency" placeholder="CNY"></div>
+          <div class="field"><label>周期</label><select v-model="form.cycle"><option v-for="c in cycles" :key="c[0]" :value="c[0]">{{c[1]}}</option></select></div>
+          <div class="field"><label>下次到期</label><input type="date" v-model="form.next_due"></div>
+          <div class="field"><label>提前提醒（天）</label><input type="number" v-model.number="form.remind_days"></div>
+          <div class="field full"><label>备注</label><textarea v-model="form.notes" rows="2"></textarea></div>
+        </div>
+        <label class="switch" style="margin-top:12px"><input type="checkbox" v-model="form.enabled"><span class="track"></span>启用</label>
+        <template #foot><button class="btn" @click="modal=false">取消</button><button class="btn btn-primary" @click="save">保存</button></template>
+      </admin-modal>
+    </div>`
+  };
+
+  /* ---------------- 待办事项 ---------------- */
+  Views['view-todos'] = {
+    mixins: [mixin],
+    data: function () {
+      return { items: [], total: 0, done: 0, loading: true, modal: false, form: null, newTitle: '', priorities: priorityOptions };
+    },
+    mounted: function () { this.load(); },
+    methods: {
+      load: async function () {
+        this.loading = true;
+        try {
+          var res = await this.api().get('/todos');
+          this.items = res.items || [];
+          this.total = res.total || 0;
+          this.done = res.done || 0;
+        } catch (e) { this.notify(e.message, 'error'); }
+        finally { this.loading = false; }
+      },
+      addQuick: async function () {
+        var title = (this.newTitle || '').trim();
+        if (!title) return;
+        try {
+          await this.api().post('/todos', { title: title, priority: 'normal' });
+          this.newTitle = '';
+          this.load();
+        } catch (e) { this.notify(e.message, 'error'); }
+      },
+      toggle: async function (t) {
+        try { await this.api().post('/todos/' + t.id + '/toggle', {}); this.load(); }
+        catch (e) { this.notify(e.message, 'error'); }
+      },
+      openNew: function () { this.form = { id: 0, title: '', priority: 'normal', due_date: '', done: false }; this.modal = true; },
+      openEdit: function (t) { this.form = Object.assign({}, t); this.modal = true; },
+      save: async function () {
+        if (!this.form.title) { this.notify('标题必填', 'error'); return; }
+        try {
+          if (this.form.id) await this.api().put('/todos/' + this.form.id, this.form);
+          else await this.api().post('/todos', this.form);
+          this.notify('已保存', 'ok'); this.modal = false; this.load();
+        } catch (e) { this.notify(e.message, 'error'); }
+      },
+      remove: async function (t) {
+        if (!confirm('删除待办「' + t.title + '」？')) return;
+        try { await this.api().del('/todos/' + t.id); this.notify('已删除', 'ok'); this.load(); }
+        catch (e) { this.notify(e.message, 'error'); }
+      },
+      priorityText: function (p) { return optionText(priorityOptions, p); },
+      priorityClass: function (p) { return p === 'high' ? 'danger' : (p === 'low' ? 'info' : ''); }
+    },
+    template: `<div class="stack">
+      <div class="section-title"><h2>待办事项</h2><span class="cell-sub">未完成 {{total - done}} · 已完成 {{done}}</span><div class="spacer"></div><button class="btn btn-primary" @click="openNew">新建待办</button></div>
+      <div class="card card-pad" style="display:flex;gap:8px">
+        <input type="text" v-model="newTitle" placeholder="快速添加一条待办，回车保存" style="flex:1" @keyup.enter="addQuick">
+        <button class="btn" @click="addQuick">添加</button>
+      </div>
+      <div class="card">
+        <div v-if="loading" class="loading">加载中…</div>
+        <div v-else class="table-wrap"><table><thead><tr><th style="width:36px"></th><th>标题</th><th>优先级</th><th>截止日期</th><th>来源</th><th></th></tr></thead><tbody>
+          <tr v-for="t in items" :key="t.id" :style="t.done ? 'opacity:.55' : ''">
+            <td><input type="checkbox" :checked="t.done" @change="toggle(t)"></td>
+            <td :style="t.done ? 'text-decoration:line-through' : ''">{{t.title}}</td>
+            <td><span class="badge" :class="priorityClass(t.priority)">{{priorityText(t.priority)}}</span></td>
+            <td>{{t.due_date || '-'}}</td>
+            <td><span class="cell-sub" v-if="t.moment_id">来自瞬间 #{{t.moment_id}}</span><span class="cell-sub" v-else>手动</span></td>
+            <td><div class="cell-actions"><button class="btn-link" @click="openEdit(t)">编辑</button><button class="btn-link danger" @click="remove(t)">删除</button></div></td>
+          </tr>
+          <tr v-if="!items.length"><td colspan="6" class="empty"><strong>没有待办</strong>添加一条，或在瞬间中写 - [ ] 任务</td></tr>
+        </tbody></table></div>
+      </div>
+      <admin-modal v-if="modal" :title="form.id ? '编辑待办' : '新建待办'" @close="modal=false">
+        <div class="form-grid">
+          <div class="field full"><label>标题 *</label><input type="text" v-model="form.title"></div>
+          <div class="field"><label>优先级</label><select v-model="form.priority"><option v-for="p in priorities" :key="p[0]" :value="p[0]">{{p[1]}}</option></select></div>
+          <div class="field"><label>截止日期</label><input type="date" v-model="form.due_date"></div>
+        </div>
+        <template #foot><button class="btn" @click="modal=false">取消</button><button class="btn btn-primary" @click="save">保存</button></template>
+      </admin-modal>
     </div>`
   };
 })();

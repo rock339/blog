@@ -445,15 +445,17 @@ func (s *Server) adminExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := map[string]any{
-		"exported_at": store.Now(),
-		"posts":       s.exportPosts(),
-		"categories":  s.db(r).Categories(),
-		"comments":    s.exportComments(),
-		"links":       s.db(r).AdminLinks("all"),
-		"projects":    s.db(r).Projects(),
-		"timeline":    s.db(r).Timeline(),
-		"moments":     s.exportMoments(),
-		"settings":    redactedSettings(s.cfg(r)),
+		"exported_at":   store.Now(),
+		"posts":         s.exportPosts(),
+		"categories":    s.db(r).Categories(),
+		"comments":      s.exportComments(),
+		"links":         s.db(r).AdminLinks("all"),
+		"projects":      s.db(r).Projects(),
+		"timeline":      s.db(r).Timeline(),
+		"moments":       s.exportMoments(),
+		"subscriptions": s.db(r).Subscriptions(),
+		"todos":         s.db(r).Todos(),
+		"settings":      redactedSettings(s.cfg(r)),
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="blog-`+stamp+`.json"`)

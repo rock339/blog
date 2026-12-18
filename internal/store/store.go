@@ -101,6 +101,9 @@ func (db *DB) migrate() error {
 	if err := db.migratePostWordCount(); err != nil {
 		return err
 	}
+	if err := db.migrateMomentPinned(); err != nil {
+		return err
+	}
 	// 限流已改为进程内计数，旧库的 rate_events 表不再读写，直接清掉以免长期占空间。
 	if _, err := db.sql.ExecContext(db.context(), `DROP TABLE IF EXISTS rate_events`); err != nil {
 		return fmt.Errorf("migrate drop rate_events: %w", err)
@@ -140,6 +143,21 @@ func (db *DB) migratePostWordCount() error {
 		return fmt.Errorf("migrate backfill word_count: %w", err)
 	}
 	return tx.Commit()
+}
+
+// migrateMomentPinned 为旧库补充瞬间置顶列。
+func (db *DB) migrateMomentPinned() error {
+	var n int
+	if err := db.sql.QueryRowContext(db.context(), `SELECT COUNT(1) FROM pragma_table_info('moments') WHERE name='pinned'`).Scan(&n); err != nil {
+		return fmt.Errorf("migrate pinned check: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := db.sql.ExecContext(db.context(), `ALTER TABLE moments ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("migrate add pinned: %w", err)
+	}
+	return nil
 }
 
 // Now 返回数据库统一使用的本地时间字符串。

@@ -199,6 +199,7 @@ func (s *Service) eventEnabled(kind string) bool {
 		"post_removed":           "bark_event_post_removed",
 		"post_visibility_change": "bark_event_visibility_change",
 		"link_apply":             "bark_event_link_apply",
+		"subscription_due":       "bark_event_subscription_due",
 	}[kind]
 	if key == "" {
 		return true

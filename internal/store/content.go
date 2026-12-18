@@ -543,7 +543,7 @@ func (db *DB) Tags() []TagCount {
 		func(r rowScanner, t *TagCount) error { return r.Scan(&t.Name, &t.Count) })
 }
 
-// Moment 瞬间。
+// Moment 瞬间（兼容 Memos 风格：Markdown 正文、#标签、置顶、任务列表）。
 type Moment struct {
 	ID        int64    `json:"id"`
 	Content   string   `json:"content"`
@@ -551,6 +551,7 @@ type Moment struct {
 	Tags      []string `json:"tags"`
 	Location  string   `json:"location"`
 	Private   bool     `json:"private"`
+	Pinned    bool     `json:"pinned"`
 	Likes     int      `json:"likes"`
 	Status    string   `json:"status"`
 	CreatedAt string   `json:"created_at"`
@@ -560,8 +561,8 @@ type Moment struct {
 
 func scanMoment(r rowScanner, m *Moment) error {
 	var images, tags string
-	var private int
-	err := r.Scan(&m.ID, &m.Content, &images, &tags, &m.Location, &private, &m.Likes,
+	var private, pinned int
+	err := r.Scan(&m.ID, &m.Content, &images, &tags, &m.Location, &private, &pinned, &m.Likes,
 		&m.Status, &m.CreatedAt, &m.UpdatedAt, &m.Comments)
 	if err != nil {
 		return err
@@ -577,13 +578,14 @@ func scanMoment(r rowScanner, m *Moment) error {
 		m.Tags = []string{}
 	}
 	m.Private = private == 1
+	m.Pinned = pinned == 1
 	return nil
 }
 
-const momentColumns = `m.id,m.content,m.images,m.tags,m.location,m.is_private,m.likes,m.status,m.created_at,m.updated_at,
+const momentColumns = `m.id,m.content,m.images,m.tags,m.location,m.is_private,m.pinned,m.likes,m.status,m.created_at,m.updated_at,
 	(SELECT COUNT(*) FROM comments c WHERE c.moment_id=m.id AND c.status='approved' AND c.deleted_at IS NULL)`
 
-// Moments 瞬间列表。
+// Moments 瞬间列表，置顶优先。
 func (db *DB) Moments(page, perPage int, includePrivate bool) ([]Moment, int) {
 	where := "m.status='published' AND m.is_private=0"
 	if includePrivate {
@@ -592,7 +594,7 @@ func (db *DB) Moments(page, perPage int, includePrivate bool) ([]Moment, int) {
 	var total int
 	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM moments m WHERE `+where).Scan(&total)
 	list := queryList(db, `SELECT `+momentColumns+` FROM moments m WHERE `+where+`
-		ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`, scanMoment, pageArgs(page, perPage, 10)...)
+		ORDER BY m.pinned DESC, m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`, scanMoment, pageArgs(page, perPage, 10)...)
 	return list, total
 }
 
@@ -601,34 +603,46 @@ func (db *DB) MomentByID(id int64) (*Moment, error) {
 	return queryOne(db, `SELECT `+momentColumns+` FROM moments m WHERE m.id=?`, scanMoment, id)
 }
 
-// SaveMoment 新建或更新瞬间。
+// SaveMoment 新建或更新瞬间：合并正文中的 #标签，并同步任务列表到待办（同一事务）。
 func (db *DB) SaveMoment(m *Moment) error {
+	m.Tags = mergeMomentTags(m.Tags, extractMomentTags(m.Content))
 	images, _ := json.Marshal(m.Images)
 	tags, _ := json.Marshal(m.Tags)
 	if m.Status == "" {
 		m.Status = "published"
 	}
+	ctx := db.context()
+	tx, err := db.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	if m.ID == 0 {
 		if m.CreatedAt == "" {
 			m.CreatedAt = Now()
 		}
 		m.UpdatedAt = m.CreatedAt
-		res, err := db.sql.ExecContext(db.context(), `INSERT INTO moments(content,images,tags,location,is_private,likes,status,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,?,?,?)`, m.Content, string(images), string(tags), m.Location,
-			boolInt(m.Private), m.Likes, m.Status, m.CreatedAt, m.UpdatedAt)
+		res, err := tx.ExecContext(ctx, `INSERT INTO moments(content,images,tags,location,is_private,pinned,likes,status,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?)`, m.Content, string(images), string(tags), m.Location,
+			boolInt(m.Private), boolInt(m.Pinned), m.Likes, m.Status, m.CreatedAt, m.UpdatedAt)
 		if err != nil {
 			return err
 		}
 		m.ID, _ = res.LastInsertId()
-		return nil
+	} else {
+		m.UpdatedAt = Now()
+		if _, err := tx.ExecContext(ctx, `UPDATE moments SET content=?,images=?,tags=?,location=?,is_private=?,pinned=?,status=?,updated_at=? WHERE id=?`,
+			m.Content, string(images), string(tags), m.Location, boolInt(m.Private), boolInt(m.Pinned), m.Status, m.UpdatedAt, m.ID); err != nil {
+			return err
+		}
 	}
-	m.UpdatedAt = Now()
-	_, err := db.sql.ExecContext(db.context(), `UPDATE moments SET content=?,images=?,tags=?,location=?,is_private=?,status=?,updated_at=? WHERE id=?`,
-		m.Content, string(images), string(tags), m.Location, boolInt(m.Private), m.Status, m.UpdatedAt, m.ID)
-	return err
+	if err := syncMomentTodos(tx, m.ID, m.Content); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// DeleteMoment 删除瞬间，并级联清理其评论。
+// DeleteMoment 删除瞬间，并级联清理其评论与由它生成的任务。
 func (db *DB) DeleteMoment(id int64) error {
 	tx, err := db.sql.BeginTx(db.context(), nil)
 	if err != nil {
@@ -636,6 +650,9 @@ func (db *DB) DeleteMoment(id int64) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(db.context(), `DELETE FROM comments WHERE moment_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(db.context(), `DELETE FROM todos WHERE moment_id=?`, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(db.context(), `DELETE FROM moments WHERE id=?`, id); err != nil {

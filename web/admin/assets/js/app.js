@@ -25,13 +25,13 @@
 
   var titles = {
     dashboard: ['仪表盘', '站点概览与最近动态'], posts: ['文章', '管理全部内容'], 'post-edit': ['写文章', 'Markdown 编辑器'],
-    comments: ['评论', '审核与回复'], moments: ['瞬间', '碎片化记录'], links: ['友链', '申请与收录'], projects: ['项目', 'GitHub 作品'],
+    comments: ['评论', '审核与回复'], moments: ['瞬间', '碎片化记录'], subscriptions: ['订阅管理', '周期订阅与到期提醒'], todos: ['待办事项', '任务清单'], links: ['友链', '申请与收录'], projects: ['项目', 'GitHub 作品'],
     timeline: ['时间线', '关于页节点'], taxonomy: ['分类与标签', '内容组织'], media: ['媒体库', '上传文件管理'],
     settings: ['设置', '站点与功能配置'], ai: ['AI 助手', '对话与调用记录'],
     security: ['账号与安全', '密码与双因子'], audit: ['审计日志', '后台操作留存'], backups: ['备份与导出', '数据安全']
   };
 
-  var routeNames = ['dashboard', 'posts', 'post-edit', 'comments', 'moments', 'links', 'projects', 'timeline', 'taxonomy', 'media', 'settings', 'ai', 'security', 'audit', 'backups'];
+  var routeNames = ['dashboard', 'posts', 'post-edit', 'comments', 'moments', 'subscriptions', 'todos', 'links', 'projects', 'timeline', 'taxonomy', 'media', 'settings', 'ai', 'security', 'audit', 'backups'];
 
   function parseRoute() {
     var h = location.hash.replace(/^#\/?/, '');
@@ -76,12 +76,14 @@
             { key: 'posts', label: '文章', icon: 'file' },
             { key: 'comments', label: '评论', icon: 'message', badge: true },
             { key: 'moments', label: '瞬间', icon: 'zap' },
+            { key: 'todos', label: '待办事项', icon: 'list' },
             { key: 'taxonomy', label: '分类与标签', icon: 'folder' },
             { key: 'media', label: '媒体库', icon: 'image' }
           ] },
           { label: '站点', items: [
             { key: 'links', label: '友链', icon: 'link' },
             { key: 'projects', label: '项目', icon: 'code' },
+            { key: 'subscriptions', label: '订阅管理', icon: 'card' },
             { key: 'timeline', label: '时间线', icon: 'clock' }
           ] },
           { label: '系统', items: [
