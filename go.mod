@@ -2,13 +2,15 @@ module github.com/quvyn/blog
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	github.com/gen2brain/heic v0.7.2
 	github.com/gen2brain/webp v0.6.4
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/shirou/gopsutil/v4 v4.26.11
-	github.com/yuin/goldmark v1.7.13
-	golang.org/x/crypto v0.41.0
+	github.com/yuin/goldmark v1.7.17
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.31.0
 	modernc.org/sqlite v1.64.0
 )
@@ -29,7 +31,7 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
-	golang.org/x/net v0.42.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
