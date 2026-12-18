@@ -551,12 +551,7 @@ func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("</channel></rss>")
 	body := []byte(b.String())
 	gz := s.cachePut(r, body, cacheFeed)
-	if acceptsGzip(r) && len(gz) > 0 {
-		w.Header().Set("Content-Encoding", "gzip")
-		_, _ = w.Write(gz)
-		return
-	}
-	_, _ = w.Write(body)
+	writeCachedResponse(w, r, body, gz)
 }
 
 // feedAtom Atom 1.0。
@@ -612,12 +607,7 @@ func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("</feed>")
 	body := []byte(b.String())
 	gz := s.cachePut(r, body, cacheFeed)
-	if acceptsGzip(r) && len(gz) > 0 {
-		w.Header().Set("Content-Encoding", "gzip")
-		_, _ = w.Write(gz)
-		return
-	}
-	_, _ = w.Write(body)
+	writeCachedResponse(w, r, body, gz)
 }
 
 // sitemap 站点地图。
@@ -655,12 +645,7 @@ func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("</urlset>")
 	body := []byte(b.String())
 	gz := s.cachePut(r, body, cacheFeed)
-	if acceptsGzip(r) && len(gz) > 0 {
-		w.Header().Set("Content-Encoding", "gzip")
-		_, _ = w.Write(gz)
-		return
-	}
-	_, _ = w.Write(body)
+	writeCachedResponse(w, r, body, gz)
 }
 
 // robots robots.txt。

@@ -7,6 +7,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"hash/fnv"
 	"log"
 	"net"
 	"net/http"
@@ -24,13 +25,25 @@ import (
 type cacheEntry struct {
 	body    []byte
 	gz      []byte
+	etag    string
 	expires time.Time
 }
 
+// etagFor 按响应体内容计算稳定的 ETag，同一内容（含重启后）得到相同值。
+func etagFor(body []byte) string {
+	h := fnv.New64a()
+	_, _ = h.Write(body)
+	return `"` + strconv.FormatUint(h.Sum64(), 36) + `"`
+}
+
 // gzipBytes 压缩一份响应体；压缩失败时返回 nil，调用方回退为明文输出。
+// 页面缓存与压缩中间件都使用 BestSpeed：文本类响应压缩比损失很小，耗时约为默认级别的三分之一。
 func gzipBytes(data []byte) []byte {
 	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return nil
+	}
 	if _, err := zw.Write(data); err != nil {
 		return nil
 	}
@@ -46,15 +59,60 @@ type pageCache struct {
 	disk    atomic.Bool
 	mu      sync.RWMutex
 	mem     map[string]cacheEntry
+
+	// diskIndex 记录磁盘缓存键到文件名与过期时间的映射，
+	// 失效与清理时按索引直接删文件，避免每次遍历读取全部 .meta。
+	diskMu     sync.Mutex
+	diskIndex  map[string]diskEntry
+	indexReady bool
+}
+
+type diskEntry struct {
+	base    string
+	expires time.Time
 }
 
 func newPageCache(dir string) *pageCache {
-	return &pageCache{dir: dir, mem: map[string]cacheEntry{}}
+	return &pageCache{dir: dir, mem: map[string]cacheEntry{}, diskIndex: map[string]diskEntry{}}
 }
 
 func (c *pageCache) Configure(enabled, disk bool) {
 	c.enabled.Store(enabled)
 	c.disk.Store(disk)
+	if disk {
+		c.loadDiskIndex()
+	}
+}
+
+// loadDiskIndex 启动时扫描一次磁盘缓存目录，恢复索引（之后的增删都在内存维护）。
+func (c *pageCache) loadDiskIndex() {
+	c.diskMu.Lock()
+	defer c.diskMu.Unlock()
+	if c.indexReady {
+		return
+	}
+	c.indexReady = true
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".meta") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(c.dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var meta struct {
+			Expires int64  `json:"expires"`
+			Key     string `json:"key"`
+		}
+		if json.Unmarshal(raw, &meta) != nil || meta.Key == "" {
+			continue
+		}
+		c.diskIndex[meta.Key] = diskEntry{base: strings.TrimSuffix(e.Name(), ".meta"), expires: time.Unix(meta.Expires, 0)}
+	}
 }
 
 func (c *pageCache) Enabled() bool {
@@ -120,37 +178,43 @@ func (c *pageCache) filename(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (c *pageCache) Get(key string) ([]byte, []byte, bool) {
+func (c *pageCache) Get(key string) ([]byte, []byte, string, bool) {
 	c.mu.RLock()
 	e, ok := c.mem[key]
 	c.mu.RUnlock()
 	if ok {
 		if time.Now().Before(e.expires) {
-			return e.body, e.gz, true
+			return e.body, e.gz, e.etag, true
 		}
 		c.mu.Lock()
 		delete(c.mem, key)
 		c.mu.Unlock()
 	}
 	if !c.disk.Load() {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
 	name := c.filename(key)
 	body, err := os.ReadFile(filepath.Join(c.dir, name+".html"))
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
 	metaRaw, err := os.ReadFile(filepath.Join(c.dir, name+".meta"))
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, "", false
 	}
 	var meta struct {
 		Expires int64  `json:"expires"`
 		Key     string `json:"key"`
+		ETag    string `json:"etag"`
 	}
 	if json.Unmarshal(metaRaw, &meta) != nil || meta.Expires < time.Now().Unix() {
 		removeCacheFiles(c.dir, name)
-		return nil, nil, false
+		c.removeDiskIndexKey(key)
+		return nil, nil, "", false
+	}
+	etag := meta.ETag
+	if etag == "" {
+		etag = etagFor(body)
 	}
 	var gz []byte
 	if raw, err := os.ReadFile(filepath.Join(c.dir, name+".gz")); err == nil {
@@ -165,9 +229,9 @@ func (c *pageCache) Get(key string) ([]byte, []byte, bool) {
 	if _, exists := c.mem[key]; !exists && len(c.mem) >= maxCacheEntries {
 		c.evictLocked()
 	}
-	c.mem[key] = cacheEntry{body: body, gz: gz, expires: time.Unix(meta.Expires, 0)}
+	c.mem[key] = cacheEntry{body: body, gz: gz, etag: etag, expires: time.Unix(meta.Expires, 0)}
 	c.mu.Unlock()
-	return body, gz, true
+	return body, gz, etag, true
 }
 
 // Set 写入页面缓存并同步生成 gzip 副本，返回压缩后的字节供本次响应复用。
@@ -180,11 +244,12 @@ func (c *pageCache) Set(key string, body []byte, ttl time.Duration) []byte {
 		gz = gzipBytes(body)
 	}
 	expires := time.Now().Add(ttl)
+	etag := etagFor(body)
 	c.mu.Lock()
 	if _, ok := c.mem[key]; !ok && len(c.mem) >= maxCacheEntries {
 		c.evictLocked()
 	}
-	c.mem[key] = cacheEntry{body: body, gz: gz, expires: expires}
+	c.mem[key] = cacheEntry{body: body, gz: gz, etag: etag, expires: expires}
 	c.mu.Unlock()
 	if !c.disk.Load() {
 		return gz
@@ -196,9 +261,19 @@ func (c *pageCache) Set(key string, body []byte, ttl time.Duration) []byte {
 	if len(gz) > 0 {
 		_ = writeCacheFile(c.dir, name+".gz", gz)
 	}
-	meta, _ := json.Marshal(map[string]any{"expires": expires.Unix(), "key": key})
-	_ = writeCacheFile(c.dir, name+".meta", meta)
+	meta, _ := json.Marshal(map[string]any{"expires": expires.Unix(), "key": key, "etag": etag})
+	if err := writeCacheFile(c.dir, name+".meta", meta); err == nil {
+		c.diskMu.Lock()
+		c.diskIndex[key] = diskEntry{base: name, expires: expires}
+		c.diskMu.Unlock()
+	}
 	return gz
+}
+
+func (c *pageCache) removeDiskIndexKey(key string) {
+	c.diskMu.Lock()
+	delete(c.diskIndex, key)
+	c.diskMu.Unlock()
 }
 
 // writeCacheFile 先写唯一临时文件再原子重命名，避免并发写同一 key 时互相覆盖。
@@ -260,6 +335,9 @@ func (c *pageCache) Clear() {
 	c.mu.Lock()
 	c.mem = map[string]cacheEntry{}
 	c.mu.Unlock()
+	c.diskMu.Lock()
+	c.diskIndex = map[string]diskEntry{}
+	c.diskMu.Unlock()
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
 		return
@@ -298,29 +376,18 @@ func (c *pageCache) InvalidatePath(path string) {
 	if !c.disk.Load() {
 		return
 	}
-	entries, err := os.ReadDir(c.dir)
-	if err != nil {
-		return
+	// 按内存索引定位待删文件，复杂度与匹配条目数成正比。
+	c.diskMu.Lock()
+	var bases []string
+	for k, e := range c.diskIndex {
+		if cacheKeyHasPath(k, path) {
+			bases = append(bases, e.base)
+			delete(c.diskIndex, k)
+		}
 	}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".meta") {
-			continue
-		}
-		metaPath := filepath.Join(c.dir, e.Name())
-		raw, err := os.ReadFile(metaPath)
-		if err != nil {
-			continue
-		}
-		var meta struct {
-			Key string `json:"key"`
-		}
-		if json.Unmarshal(raw, &meta) != nil || !cacheKeyHasPath(meta.Key, path) {
-			continue
-		}
-		base := strings.TrimSuffix(e.Name(), ".meta")
-		_ = os.Remove(metaPath)
-		_ = os.Remove(filepath.Join(c.dir, base+".html"))
-		_ = os.Remove(filepath.Join(c.dir, base+".gz"))
+	c.diskMu.Unlock()
+	for _, base := range bases {
+		removeCacheFiles(c.dir, base)
 	}
 }
 
@@ -363,6 +430,19 @@ func (c *pageCache) janitor(stop <-chan struct{}) {
 
 // cleanExpiredDisk 删除早已过期的磁盘缓存文件，避免长期堆积。
 func (c *pageCache) cleanExpiredDisk(now time.Time) {
+	c.diskMu.Lock()
+	var bases []string
+	for k, e := range c.diskIndex {
+		if !e.expires.IsZero() && now.Unix() > e.expires.Unix()+60 {
+			bases = append(bases, e.base)
+			delete(c.diskIndex, k)
+		}
+	}
+	c.diskMu.Unlock()
+	for _, base := range bases {
+		removeCacheFiles(c.dir, base)
+	}
+	// 索引外的遗留文件（如启动前写入且无有效 meta）交给目录扫描兜底清理。
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
 		return
@@ -377,14 +457,22 @@ func (c *pageCache) cleanExpiredDisk(now time.Time) {
 			continue
 		}
 		var meta struct {
-			Expires int64 `json:"expires"`
+			Key     string `json:"key"`
+			Expires int64  `json:"expires"`
 		}
 		if json.Unmarshal(raw, &meta) != nil || meta.Expires == 0 {
 			continue
 		}
+		if meta.Key != "" {
+			c.diskMu.Lock()
+			_, indexed := c.diskIndex[meta.Key]
+			c.diskMu.Unlock()
+			if indexed {
+				continue
+			}
+		}
 		if now.Unix() > meta.Expires+60 {
-			base := strings.TrimSuffix(e.Name(), ".meta")
-			removeCacheFiles(c.dir, base)
+			removeCacheFiles(c.dir, strings.TrimSuffix(e.Name(), ".meta"))
 		}
 	}
 }
@@ -510,7 +598,7 @@ func (s *Server) serveCachedBody(w http.ResponseWriter, r *http.Request, content
 	if !s.cache.Enabled() || (r.Method != http.MethodGet && r.Method != http.MethodHead) || !cacheableRequest(r) {
 		return false
 	}
-	body, gz, ok := s.cache.Get(s.cache.key(r))
+	body, gz, etag, ok := s.cache.Get(s.cache.key(r))
 	if !ok {
 		return false
 	}
@@ -518,6 +606,13 @@ func (s *Server) serveCachedBody(w http.ResponseWriter, r *http.Request, content
 		w.Header().Set("Content-Type", contentType)
 	}
 	w.Header().Set("X-Cache", "HIT")
+	if etag != "" {
+		w.Header().Set("ETag", etag)
+		if etagMatches(r, etag) {
+			w.WriteHeader(http.StatusNotModified)
+			return true
+		}
+	}
 	addVary(w.Header())
 	if acceptsGzip(r) && len(gz) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
@@ -531,6 +626,32 @@ func (s *Server) serveCachedBody(w http.ResponseWriter, r *http.Request, content
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 	return true
+}
+
+// writeCachedResponse 输出刚生成并已写入缓存的正文：带 ETag 与 304 协商，
+// 按客户端能力选择预压缩 gzip 或明文，并显式声明 Content-Length。
+func writeCachedResponse(w http.ResponseWriter, r *http.Request, body, gz []byte) {
+	etag := etagFor(body)
+	w.Header().Set("ETag", etag)
+	if etagMatches(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	addVary(w.Header())
+	if acceptsGzip(r) && len(gz) > 0 {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(gz)
+		}
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
 }
 
 // cachePut 写入页面缓存，返回预先压缩好的 gzip 字节（未压缩或缓存关闭时为 nil）。

@@ -99,15 +99,10 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, tpl string, 
 	body := buf.Bytes()
 	if status == http.StatusOK && cacheKind != cacheNone {
 		gz := s.cachePut(r, body, cacheKind)
-		if acceptsGzip(r) && len(gz) > 0 {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Content-Encoding", "gzip")
-			addVary(w.Header())
-			w.Header().Set("X-Cache", "MISS")
-			w.WriteHeader(status)
-			_, _ = w.Write(gz)
-			return
-		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Cache", "MISS")
+		writeCachedResponse(w, r, body, gz)
+		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Cache", "MISS")

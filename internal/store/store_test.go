@@ -167,3 +167,140 @@ func TestAdjacentPostsAndCategoryCount(t *testing.T) {
 		t.Fatalf("分类过滤应为 2 篇，实际 list=%d total=%d err=%v", len(list), total, err)
 	}
 }
+
+func TestPostSearchFTSAndTriggers(t *testing.T) {
+	db := newTestDB(t)
+	mk := func(slug, title, content string) {
+		p := &Post{Title: title, Slug: slug, Content: content, Status: "published", CreatedAt: "2026-01-02 10:00:00"}
+		if err := db.CreatePost(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("go-concurrency", "Go 并发编程", "深入理解 goroutine 与 channel 调度。")
+	mk("redis-cache", "Redis 缓存实践", "用 Redis 给博客做页面缓存与热点数据加速。")
+
+	// 3 个字符以上走 FTS5 trigram，中英文都要能命中
+	for _, q := range []string{"并发编", "Redis", "页面缓存"} {
+		list, _, err := db.PostsBrief(PostQuery{Search: q, PerPage: 10})
+		if err != nil {
+			t.Fatalf("搜索 %q 出错：%v", q, err)
+		}
+		if len(list) == 0 {
+			t.Fatalf("搜索 %q 应至少命中 1 篇", q)
+		}
+	}
+	// 2 个字符回退 LIKE
+	list, _, err := db.PostsBrief(PostQuery{Search: "并发", PerPage: 10})
+	if err != nil || len(list) != 1 || list[0].Slug != "go-concurrency" {
+		t.Fatalf("2 字符搜索应命中 Go 并发编程，实际 %v err=%v", list, err)
+	}
+	// 引号与 FTS 特殊字符按字面处理，不报语法错误
+	if _, _, err := db.PostsBrief(PostQuery{Search: `"goroutine" OR 调度*`, PerPage: 10}); err != nil {
+		t.Fatalf("特殊字符搜索不应报错：%v", err)
+	}
+	// 更新后索引同步：旧关键词不再命中，新关键词命中
+	p, err := db.PostBySlug("redis-cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Title = "Kafka 消息队列"
+	p.Content = "改为 Kafka 驱动的异步日志管道。"
+	if err := db.UpdatePost(p); err != nil {
+		t.Fatal(err)
+	}
+	if list, _, err := db.PostsBrief(PostQuery{Search: "页面缓存", PerPage: 10}); err != nil || len(list) != 0 {
+		t.Fatalf("更新后旧关键词不应命中，实际 %v err=%v", list, err)
+	}
+	if list, _, err := db.PostsBrief(PostQuery{Search: "消息队列", PerPage: 10}); err != nil || len(list) != 1 {
+		t.Fatalf("更新后新关键词应命中，实际 %v err=%v", list, err)
+	}
+	// 软删除（草稿/回收站）不进入前台搜索结果
+	p.Status = "draft"
+	if err := db.UpdatePost(p); err != nil {
+		t.Fatal(err)
+	}
+	if list, _, err := db.PostsBrief(PostQuery{Search: "消息队列", PerPage: 10}); err != nil || len(list) != 0 {
+		t.Fatalf("草稿不应出现在前台搜索，实际 %v err=%v", list, err)
+	}
+}
+
+func TestPostTagsIndexAndTriggers(t *testing.T) {
+	db := newTestDB(t)
+	mk := func(slug, title string, tags []string, status string) *Post {
+		p := &Post{Title: title, Slug: slug, Content: "正文", Tags: tags, Status: status, CreatedAt: "2026-01-02 10:00:00"}
+		if err := db.CreatePost(p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a := mk("a", "Go 并发", []string{"Go", "并发"}, "published")
+	b := mk("b", "Go 缓存", []string{"Go", "缓存"}, "published")
+	mk("c", "草稿", []string{"Go"}, "draft")
+
+	// 标签筛选只返回已发布且带该标签的文章
+	list, total, err := db.PostsBrief(PostQuery{Tag: "Go", PerPage: 10})
+	if err != nil || total != 2 || len(list) != 2 {
+		t.Fatalf("tag=Go 应命中 2 篇已发布文章，实际 list=%d total=%d err=%v", len(list), total, err)
+	}
+	// 标签聚合计数
+	tags := db.Tags()
+	counts := map[string]int{}
+	for _, tc := range tags {
+		counts[tc.Name] = tc.Count
+	}
+	if counts["Go"] != 2 || counts["并发"] != 1 {
+		t.Fatalf("标签聚合不符预期：%v", counts)
+	}
+	if st := db.Stats(); st.Tags != 3 {
+		t.Fatalf("已发布文章应有 3 个不同标签，实际 %d", st.Tags)
+	}
+	// 相关文章按共享标签命中
+	rel := db.RelatedPosts(a, 4)
+	if len(rel) == 0 || rel[0].ID != b.ID {
+		t.Fatalf("相关文章应包含 b，实际 %v", rel)
+	}
+	// 更新标签后同步：a 不再带 并发
+	a.Tags = []string{"Go"}
+	if err := db.UpdatePost(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := db.PostsBrief(PostQuery{Tag: "并发", PerPage: 10}); total != 0 {
+		t.Fatalf("移除标签后不应再按 并发 命中，实际 total=%d", total)
+	}
+	// 彻底删除后索引清理
+	if err := db.PurgePosts([]int64{b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := db.PostsBrief(PostQuery{Tag: "缓存", PerPage: 10}); total != 0 {
+		t.Fatalf("删除文章后标签索引应清理，实际 total=%d", total)
+	}
+}
+
+func TestCommentStatsSingleQuery(t *testing.T) {
+	db := newTestDB(t)
+	p := &Post{Title: "文章", Slug: "stats-post", Content: "正文", Status: "published"}
+	if err := db.CreatePost(p); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(status string, created string) {
+		c := &Comment{PostID: p.ID, Author: "访客", Content: "内容", Status: status, CreatedAt: created}
+		if err := db.CreateComment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("approved", "2020-01-01 10:00:00")
+	mk("approved", Now())
+	mk("pending", Now())
+	// 软删除评论不计入任何统计
+	c := &Comment{PostID: p.ID, Author: "访客", Content: "删除", Status: "approved", CreatedAt: Now()}
+	if err := db.CreateComment(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteComments([]int64{c.ID}); err != nil {
+		t.Fatal(err)
+	}
+	st := db.CommentStats()
+	if st.Approved != 2 || st.Pending != 1 || st.Today != 2 || st.Total != 3 {
+		t.Fatalf("CommentStats = %+v，期望 Approved=2 Pending=1 Today=2 Total=3", st)
+	}
+}

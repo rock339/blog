@@ -63,6 +63,13 @@ func (s *Server) postsPage(w http.ResponseWriter, r *http.Request) {
 		Year:     strParam(r, "year"),
 		Category: strParam(r, "category"),
 	}
+	if q.Search != "" {
+		// 带 q 的请求不进页面缓存，与其他搜索入口共用同一限流桶。
+		if !s.db(r).RateAllow("search-page", clientIP(r), 60, time.Minute) {
+			http.Error(w, "搜索太频繁，请稍后再试", http.StatusTooManyRequests)
+			return
+		}
+	}
 	posts, total, _ := s.db(r).PostsBrief(q)
 	d.Posts = posts
 	s.applyDefaultCover(d.Posts)

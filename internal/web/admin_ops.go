@@ -432,7 +432,7 @@ func (s *Server) adminExport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="posts-`+stamp+`.zip"`)
 		zw := zip.NewWriter(w)
 		defer func() { _ = zw.Close() }()
-		posts, _, _ := s.db(r).AdminPosts(store.PostQuery{Page: 1, PerPage: 10000})
+		posts, _, _ := s.db(r).AdminPostsFull(store.PostQuery{Page: 1, PerPage: 10000})
 		for _, p := range posts {
 			f, err := zw.Create(fmt.Sprintf("posts/%04d-%s.md", p.ID, p.Slug))
 			if err != nil {
@@ -463,7 +463,7 @@ func (s *Server) adminExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) exportPosts() []store.Post {
-	posts, _, _ := s.DB.AdminPosts(store.PostQuery{Page: 1, PerPage: 10000})
+	posts, _, _ := s.DB.AdminPostsFull(store.PostQuery{Page: 1, PerPage: 10000})
 	return posts
 }
 

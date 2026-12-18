@@ -461,7 +461,8 @@ func (s *Server) adminAsset(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	f, err := fs.ReadFile(s.Assets, "admin/assets/"+p)
+	fsPath := "admin/assets/" + p
+	f, err := fs.ReadFile(s.Assets, fsPath)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -477,7 +478,45 @@ func (s *Server) adminAsset(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 	}
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(f)
+	hash, ok := s.staticHashes.Load(fsPath)
+	if !ok {
+		h := fnv.New64a()
+		_, _ = h.Write(f)
+		hash = strconv.FormatUint(h.Sum64(), 36)
+		s.staticHashes.Store(fsPath, hash)
+	}
+	hashStr := hash.(string)
+	body := f
+	compressed := false
+	if staticCompressible(p) {
+		addVary(w.Header())
+		if acceptsGzip(r) {
+			if v, ok := s.staticGz.Load(fsPath); ok {
+				body = v.([]byte)
+				compressed = true
+			} else if len(f) >= gzipMinSize {
+				if comp := gzipBytes(f); comp != nil {
+					s.staticGz.Store(fsPath, comp)
+					body = comp
+					compressed = true
+				}
+			}
+		}
+	}
+	etag := `"` + hashStr + `"`
+	if compressed {
+		etag = `"` + hashStr + `-gzip"`
+	}
+	w.Header().Set("ETag", etag)
+	if etagMatches(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if compressed {
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body)
 }
 
 // 中间件
@@ -586,8 +625,9 @@ func (g *gzipWriter) WriteHeader(code int) {
 	}
 	g.wroteHeader = true
 	g.code = code
-	// handler 已输出预压缩响应（缓存命中/静态资源）时直接透传，避免二次压缩。
-	if strings.EqualFold(g.Header().Get("Content-Encoding"), "gzip") {
+	// handler 已输出预压缩响应（缓存命中/静态资源）或无正文状态码时直接透传，避免二次压缩或重复写头。
+	if strings.EqualFold(g.Header().Get("Content-Encoding"), "gzip") ||
+		code == http.StatusNotModified || code == http.StatusNoContent {
 		g.decided = true
 		g.ResponseWriter.WriteHeader(code)
 	}
@@ -631,7 +671,7 @@ func (g *gzipWriter) flush(written int) (int, error) {
 	g.Header().Set("Content-Encoding", "gzip")
 	g.Header().Del("Content-Length")
 	g.ResponseWriter.WriteHeader(g.code)
-	g.gz = gzip.NewWriter(g.ResponseWriter)
+	g.gz, _ = gzip.NewWriterLevel(g.ResponseWriter, gzip.BestSpeed)
 	if _, err := g.gz.Write(body); err != nil {
 		return written, err
 	}

@@ -76,8 +76,27 @@ func (db *DB) SQL() *sql.DB { return db.sql }
 func (db *DB) Close() error { return db.sql.Close() }
 
 func (db *DB) migrate() error {
+	// 首次创建全文索引虚表 / 标签规范化表时，需要从 posts 回填历史数据（之后由触发器同步）。
+	var ftsCount, tagIndexCount int
+	if err := db.sql.QueryRowContext(db.context(), `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='posts_fts'`).Scan(&ftsCount); err != nil {
+		return fmt.Errorf("migrate check posts_fts: %w", err)
+	}
+	if err := db.sql.QueryRowContext(db.context(), `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='post_tags'`).Scan(&tagIndexCount); err != nil {
+		return fmt.Errorf("migrate check post_tags: %w", err)
+	}
 	if _, err := db.sql.ExecContext(db.context(), schemaSQL); err != nil {
 		return fmt.Errorf("migrate: %w", err)
+	}
+	if ftsCount == 0 {
+		if _, err := db.sql.ExecContext(db.context(), `INSERT INTO posts_fts(posts_fts) VALUES('rebuild')`); err != nil {
+			return fmt.Errorf("migrate fts rebuild: %w", err)
+		}
+	}
+	if tagIndexCount == 0 {
+		if _, err := db.sql.ExecContext(db.context(), `INSERT OR IGNORE INTO post_tags(post_id, tag)
+			SELECT p.id, trim(value, ' #') FROM posts p, json_each(p.tags) WHERE trim(value, ' #') <> ''`); err != nil {
+			return fmt.Errorf("migrate post_tags rebuild: %w", err)
+		}
 	}
 	if err := db.migratePostWordCount(); err != nil {
 		return err
@@ -223,8 +242,8 @@ func (db *DB) Stats() Stats {
 	err := db.sql.QueryRowContext(db.context(), `SELECT
 		(SELECT COUNT(*) FROM posts WHERE status='published' AND deleted_at IS NULL),
 		(SELECT COUNT(*) FROM categories),
-		(SELECT COUNT(DISTINCT je.value) FROM posts p, json_each(p.tags) je
-			WHERE p.status='published' AND p.deleted_at IS NULL AND je.value <> ''),
+		(SELECT COUNT(DISTINCT pt.tag) FROM post_tags pt JOIN posts p ON p.id = pt.post_id
+			WHERE p.status='published' AND p.deleted_at IS NULL AND pt.tag <> ''),
 		(SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL AND status='approved'),
 		(SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL AND status='pending'),
 		(SELECT COUNT(*) FROM projects),

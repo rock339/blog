@@ -116,10 +116,6 @@ const postColumnsBrief = `p.id, p.title, p.slug, '' AS content, p.excerpt, p.tag
 	COALESCE(c.name,''), COALESCE(c.slug,''),
 	(SELECT COUNT(*) FROM comments cm WHERE cm.post_id=p.id AND cm.status='approved' AND cm.deleted_at IS NULL)`
 
-func (db *DB) queryPosts(where string, args []any, order string, page, perPage int) ([]Post, int, error) {
-	return db.queryPostsCols(postColumns, where, args, order, page, perPage)
-}
-
 // queryPostsCols 分页查询文章。计数不关联分类表：条件只引用 posts 自身列，
 // 才能走覆盖索引，否则 COUNT 需要对每篇文章做一次关联查询。
 func (db *DB) queryPostsCols(cols, where string, args []any, order string, page, perPage int) ([]Post, int, error) {
@@ -168,6 +164,27 @@ func (db *DB) PostRefs() []PostRef {
 	})
 }
 
+// ftsQuery 把用户输入包成 FTS5 短语：引号内按字面做子串匹配，通配符等特殊字符不会被解释。
+func ftsQuery(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+// searchClause 构造文章搜索条件。3 个字符及以上走 FTS5 trigram 索引，
+// 更短的查询无法产出 trigram，回退到 LIKE 以保证结果正确。
+func searchClause(search string, likeCols ...string) (string, []any) {
+	if utf8.RuneCountInString(search) >= 3 {
+		return "p.id IN (SELECT rowid FROM posts_fts WHERE posts_fts MATCH ?)", []any{ftsQuery(search)}
+	}
+	like := likeArg(search)
+	or := make([]string, 0, len(likeCols))
+	args := make([]any, 0, len(likeCols))
+	for _, col := range likeCols {
+		or = append(or, col+` LIKE ? ESCAPE '\'`)
+		args = append(args, like)
+	}
+	return "(" + strings.Join(or, " OR ") + ")", args
+}
+
 // Posts 前台文章列表（含正文）。
 func (db *DB) Posts(q PostQuery) ([]Post, int, error) {
 	return db.posts(q, postColumns)
@@ -193,13 +210,13 @@ func (db *DB) posts(q PostQuery, cols string) ([]Post, int, error) {
 		args = append(args, q.Category)
 	}
 	if q.Tag != "" {
-		conds = append(conds, "EXISTS (SELECT 1 FROM json_each(p.tags) WHERE value = ?)")
+		conds = append(conds, "p.id IN (SELECT post_id FROM post_tags WHERE tag = ?)")
 		args = append(args, q.Tag)
 	}
 	if q.Search != "" {
-		conds = append(conds, "(p.title LIKE ? ESCAPE '\\' OR p.content LIKE ? ESCAPE '\\' OR p.excerpt LIKE ? ESCAPE '\\')")
-		like := likeArg(q.Search)
-		args = append(args, like, like, like)
+		cond, sargs := searchClause(q.Search, "p.title", "p.content", "p.excerpt")
+		conds = append(conds, cond)
+		args = append(args, sargs...)
 	}
 	if q.Year != "" {
 		conds = append(conds, "strftime('%Y', p.created_at) = ?")
@@ -218,8 +235,18 @@ func (db *DB) posts(q PostQuery, cols string) ([]Post, int, error) {
 	return db.queryPostsCols(cols, strings.Join(conds, " AND "), args, order, q.Page, q.PerPage)
 }
 
-// AdminPosts 后台文章列表（含草稿、隐藏、回收站）。
+// AdminPosts 后台文章列表（含草稿、隐藏、回收站），不读取正文以减小响应与内存。
+// 需要正文的场景（编辑、导出）使用 PostByID 或 AdminPostsFull。
 func (db *DB) AdminPosts(q PostQuery) ([]Post, int, error) {
+	return db.adminPosts(q, postColumnsBrief)
+}
+
+// AdminPostsFull 后台文章列表（含正文），供导出等需要完整内容的场景使用。
+func (db *DB) AdminPostsFull(q PostQuery) ([]Post, int, error) {
+	return db.adminPosts(q, postColumns)
+}
+
+func (db *DB) adminPosts(q PostQuery, cols string) ([]Post, int, error) {
 	conds := []string{}
 	args := []any{}
 	if q.Trash {
@@ -232,9 +259,9 @@ func (db *DB) AdminPosts(q PostQuery) ([]Post, int, error) {
 		args = append(args, q.Status)
 	}
 	if q.Search != "" {
-		like := likeArg(q.Search)
-		conds = append(conds, "(p.title LIKE ? ESCAPE '\\' OR p.content LIKE ? ESCAPE '\\')")
-		args = append(args, like, like)
+		cond, sargs := searchClause(q.Search, "p.title", "p.content")
+		conds = append(conds, cond)
+		args = append(args, sargs...)
 	}
 	if q.Category != "" {
 		conds = append(conds, "p.category_id = (SELECT id FROM categories WHERE slug=?)")
@@ -244,7 +271,7 @@ func (db *DB) AdminPosts(q PostQuery) ([]Post, int, error) {
 		conds = append(conds, "1=1")
 	}
 	order := "p.updated_at DESC, p.id DESC"
-	return db.queryPosts(strings.Join(conds, " AND "), args, order, q.Page, q.PerPage)
+	return db.queryPostsCols(cols, strings.Join(conds, " AND "), args, order, q.Page, q.PerPage)
 }
 
 // PostByID 按 ID 查询（后台）。
@@ -303,9 +330,9 @@ func (db *DB) RelatedPosts(p *Post, limit int) []Post {
 	}
 	rows, err := db.sql.QueryContext(db.context(), `SELECT `+postColumns+` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
 		WHERE p.deleted_at IS NULL AND p.status='published' AND p.id <> ?
-		AND (p.category_id = ? OR EXISTS (SELECT 1 FROM json_each(p.tags) t WHERE t.value IN (SELECT value FROM json_each(?))))
+		AND (p.category_id = ? OR p.id IN (SELECT post_id FROM post_tags WHERE tag IN (SELECT tag FROM post_tags WHERE post_id = ?)))
 		ORDER BY p.is_featured DESC, p.created_at DESC LIMIT ?`,
-		p.ID, p.CategoryID, encodeTags(p.Tags), limit)
+		p.ID, p.CategoryID, p.ID, limit)
 	if err != nil {
 		return []Post{}
 	}
@@ -510,9 +537,9 @@ type TagCount struct {
 
 // Tags 标签聚合。
 func (db *DB) Tags() []TagCount {
-	return queryList(db, `SELECT value, COUNT(*) FROM posts, json_each(posts.tags)
-		WHERE status='published' AND deleted_at IS NULL AND value <> ''
-		GROUP BY value ORDER BY COUNT(*) DESC, value ASC`,
+	return queryList(db, `SELECT pt.tag, COUNT(*) FROM post_tags pt JOIN posts p ON p.id = pt.post_id
+		WHERE p.status='published' AND p.deleted_at IS NULL AND pt.tag <> ''
+		GROUP BY pt.tag ORDER BY COUNT(*) DESC, pt.tag ASC`,
 		func(r rowScanner, t *TagCount) error { return r.Scan(&t.Name, &t.Count) })
 }
 

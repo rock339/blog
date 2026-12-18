@@ -20,7 +20,7 @@ func TestPageCacheConfigureConcurrent(t *testing.T) {
 			for j := 0; j < 50; j++ {
 				c.Configure(j%2 == 0, j%3 == 0)
 				c.Enabled()
-				_, _, _ = c.Get(key)
+				_, _, _, _ = c.Get(key)
 				c.Set(key, []byte("body"), time.Second)
 			}
 		}(i)

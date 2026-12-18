@@ -276,13 +276,15 @@ type CommentStats struct {
 	Total    int `json:"total"`
 }
 
-// CommentStats 统计。
+// CommentStats 统计。单条 SQL 一次扫描完成，避免四次独立 COUNT 全表扫描。
 func (db *DB) CommentStats() CommentStats {
 	var s CommentStats
-	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE status='approved' AND deleted_at IS NULL`).Scan(&s.Approved)
-	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE status='pending' AND deleted_at IS NULL`).Scan(&s.Pending)
-	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL AND date(created_at)=date('now','localtime')`).Scan(&s.Today)
-	_ = db.sql.QueryRowContext(db.context(), `SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL`).Scan(&s.Total)
+	_ = db.sql.QueryRowContext(db.context(), `SELECT
+		COUNT(CASE WHEN status='approved' AND deleted_at IS NULL THEN 1 END),
+		COUNT(CASE WHEN status='pending' AND deleted_at IS NULL THEN 1 END),
+		COUNT(CASE WHEN deleted_at IS NULL AND date(created_at)=date('now','localtime') THEN 1 END),
+		COUNT(CASE WHEN deleted_at IS NULL THEN 1 END)
+		FROM comments`).Scan(&s.Approved, &s.Pending, &s.Today, &s.Total)
 	return s
 }
 

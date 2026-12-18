@@ -79,6 +79,45 @@ CREATE INDEX IF NOT EXISTS idx_posts_category ON posts (category_id);
 CREATE INDEX IF NOT EXISTS idx_posts_order ON posts (status, is_featured DESC, created_at DESC, id DESC, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_posts_deleted ON posts (deleted_at);
 
+-- 文章标签规范化表：把 posts.tags 的 JSON 数组展开成行，标签筛选、标签聚合与相关文章
+-- 都能走索引，不必逐篇 json_each 解析。由触发器与 posts.tags 保持同步。
+CREATE TABLE IF NOT EXISTS post_tags (
+    post_id INTEGER NOT NULL,
+    tag     TEXT NOT NULL,
+    PRIMARY KEY (post_id, tag)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_post_tags_tag ON post_tags (tag, post_id);
+CREATE TRIGGER IF NOT EXISTS posts_tags_ai AFTER INSERT ON posts BEGIN
+    INSERT OR IGNORE INTO post_tags(post_id, tag)
+    SELECT new.id, trim(value, ' #') FROM json_each(new.tags) WHERE trim(value, ' #') <> '';
+END;
+CREATE TRIGGER IF NOT EXISTS posts_tags_au AFTER UPDATE OF tags ON posts BEGIN
+    DELETE FROM post_tags WHERE post_id = old.id;
+    INSERT OR IGNORE INTO post_tags(post_id, tag)
+    SELECT new.id, trim(value, ' #') FROM json_each(new.tags) WHERE trim(value, ' #') <> '';
+END;
+CREATE TRIGGER IF NOT EXISTS posts_tags_ad AFTER DELETE ON posts BEGIN
+    DELETE FROM post_tags WHERE post_id = old.id;
+END;
+
+-- 文章全文索引：trigram 分词支持中英文任意子串匹配，避免搜索时全表 LIKE 扫描。
+-- 外部内容表只存索引，正文仍以 posts 为准，由触发器保持同步。
+CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(
+    title, content, excerpt,
+    content='posts', content_rowid='id',
+    tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS posts_fts_ai AFTER INSERT ON posts BEGIN
+    INSERT INTO posts_fts(rowid, title, content, excerpt) VALUES (new.id, new.title, new.content, new.excerpt);
+END;
+CREATE TRIGGER IF NOT EXISTS posts_fts_ad AFTER DELETE ON posts BEGIN
+    INSERT INTO posts_fts(posts_fts, rowid, title, content, excerpt) VALUES ('delete', old.id, old.title, old.content, old.excerpt);
+END;
+CREATE TRIGGER IF NOT EXISTS posts_fts_au AFTER UPDATE OF title, content, excerpt ON posts BEGIN
+    INSERT INTO posts_fts(posts_fts, rowid, title, content, excerpt) VALUES ('delete', old.id, old.title, old.content, old.excerpt);
+    INSERT INTO posts_fts(rowid, title, content, excerpt) VALUES (new.id, new.title, new.content, new.excerpt);
+END;
+
 CREATE TABLE IF NOT EXISTS comments (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     post_id      INTEGER DEFAULT NULL,
