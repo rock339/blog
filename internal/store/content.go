@@ -120,8 +120,10 @@ func (db *DB) queryPosts(where string, args []any, order string, page, perPage i
 	return db.queryPostsCols(postColumns, where, args, order, page, perPage)
 }
 
+// queryPostsCols 分页查询文章。计数不关联分类表：条件只引用 posts 自身列，
+// 才能走覆盖索引，否则 COUNT 需要对每篇文章做一次关联查询。
 func (db *DB) queryPostsCols(cols, where string, args []any, order string, page, perPage int) ([]Post, int, error) {
-	countSQL := `SELECT COUNT(*) FROM posts p LEFT JOIN categories c ON c.id=p.category_id WHERE ` + where
+	countSQL := `SELECT COUNT(*) FROM posts p WHERE ` + where
 	var total int
 	if err := db.sql.QueryRowContext(db.context(), countSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -187,7 +189,7 @@ func (db *DB) posts(q PostQuery, cols string) ([]Post, int, error) {
 		args = append(args, q.Status)
 	}
 	if q.Category != "" {
-		conds = append(conds, "c.slug = ?")
+		conds = append(conds, "p.category_id = (SELECT id FROM categories WHERE slug=?)")
 		args = append(args, q.Category)
 	}
 	if q.Tag != "" {
@@ -235,7 +237,7 @@ func (db *DB) AdminPosts(q PostQuery) ([]Post, int, error) {
 		args = append(args, like, like)
 	}
 	if q.Category != "" {
-		conds = append(conds, "c.slug = ?")
+		conds = append(conds, "p.category_id = (SELECT id FROM categories WHERE slug=?)")
 		args = append(args, q.Category)
 	}
 	if len(conds) == 0 {
@@ -282,15 +284,15 @@ func (db *DB) PostSlugTaken(slug string, excludeID int64) bool {
 }
 
 // AdjacentPosts 上一篇 / 下一篇。
+// 用行值比较 (created_at, id) 与索引顺序一致，SQLite 可直接按索引定位；
+// 拆成 OR 条件时无法利用索引范围，只能逐行回表判断后再排序。
 func (db *DB) AdjacentPosts(p *Post) (prev, next *Post) {
 	prev, _ = queryOne(db, `SELECT `+postColumns+` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
-		WHERE p.deleted_at IS NULL AND p.status='published'
-		  AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))
-		ORDER BY p.created_at DESC, p.id DESC LIMIT 1`, scanPost, p.CreatedAt, p.CreatedAt, p.ID)
+		WHERE p.deleted_at IS NULL AND p.status='published' AND (p.created_at, p.id) < (?, ?)
+		ORDER BY p.created_at DESC, p.id DESC LIMIT 1`, scanPost, p.CreatedAt, p.ID)
 	next, _ = queryOne(db, `SELECT `+postColumns+` FROM posts p LEFT JOIN categories c ON c.id=p.category_id
-		WHERE p.deleted_at IS NULL AND p.status='published'
-		  AND (p.created_at > ? OR (p.created_at = ? AND p.id > ?))
-		ORDER BY p.created_at ASC, p.id ASC LIMIT 1`, scanPost, p.CreatedAt, p.CreatedAt, p.ID)
+		WHERE p.deleted_at IS NULL AND p.status='published' AND (p.created_at, p.id) > (?, ?)
+		ORDER BY p.created_at ASC, p.id ASC LIMIT 1`, scanPost, p.CreatedAt, p.ID)
 	return
 }
 

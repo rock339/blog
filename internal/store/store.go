@@ -82,6 +82,10 @@ func (db *DB) migrate() error {
 	if err := db.migratePostWordCount(); err != nil {
 		return err
 	}
+	// 限流已改为进程内计数，旧库的 rate_events 表不再读写，直接清掉以免长期占空间。
+	if _, err := db.sql.ExecContext(db.context(), `DROP TABLE IF EXISTS rate_events`); err != nil {
+		return fmt.Errorf("migrate drop rate_events: %w", err)
+	}
 	// 旧库可能残留朋友圈（友链 RSS 抓取）写入 links 表的字段，新库 schema 已不含这些列。
 	// 逐个检测后删除，避免在缺失列时执行 DROP COLUMN 报错。
 	for _, col := range []string{"rss", "feed_state", "feed_error", "feed_checked_at", "feed_count"} {

@@ -74,6 +74,9 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS idx_posts_status ON posts (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_category ON posts (category_id);
+-- 列表页、相关文章按 (精选, 发布时间, ID) 倒序取数；带上 deleted_at 做覆盖索引，
+-- 排序与计数都只在索引内完成，不必对全部文章排序并逐行回表。
+CREATE INDEX IF NOT EXISTS idx_posts_order ON posts (status, is_featured DESC, created_at DESC, id DESC, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_posts_deleted ON posts (deleted_at);
 
 CREATE TABLE IF NOT EXISTS comments (
@@ -207,14 +210,6 @@ CREATE TABLE IF NOT EXISTS ai_logs (
     created_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_ai_logs_time ON ai_logs (created_at DESC);
-
-CREATE TABLE IF NOT EXISTS rate_events (
-    id     INTEGER PRIMARY KEY AUTOINCREMENT,
-    bucket TEXT NOT NULL,
-    key    TEXT NOT NULL,
-    ts     REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_rate_events ON rate_events (bucket, key, ts);
 
 CREATE TABLE IF NOT EXISTS oss_objects (
     key         TEXT PRIMARY KEY,

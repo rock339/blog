@@ -129,3 +129,41 @@ func TestCascadeDeleteAndUploadRefs(t *testing.T) {
 		t.Fatal("删除项目应级联删除其评论")
 	}
 }
+
+func TestAdjacentPostsAndCategoryCount(t *testing.T) {
+	db := newTestDB(t)
+	catA := &Category{Name: "甲", Slug: "cat-a"}
+	catB := &Category{Name: "乙", Slug: "cat-b"}
+	for _, c := range []*Category{catA, catB} {
+		if err := db.SaveCategory(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 发布时间全部相同，先后顺序只能由 ID 决定；草稿不应出现在上下篇里。
+	mk := func(slug, status string, cat *Category) *Post {
+		p := &Post{Title: slug, Slug: slug, Content: "正文", Status: status, CreatedAt: "2026-01-02 10:00:00", CategoryID: cat.ID}
+		if err := db.CreatePost(p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a := mk("a", "published", catA)
+	b := mk("b", "published", catB)
+	mk("draft", "draft", catA)
+	c := mk("c", "published", catA)
+
+	if prev, next := db.AdjacentPosts(b); prev == nil || prev.ID != a.ID || next == nil || next.ID != c.ID {
+		t.Fatalf("中间文章的上下篇应为 a/c，实际 prev=%v next=%v", prev, next)
+	}
+	if prev, next := db.AdjacentPosts(a); prev != nil || next == nil || next.ID != b.ID {
+		t.Fatalf("最早文章不应有上一篇，实际 prev=%v next=%v", prev, next)
+	}
+	if prev, next := db.AdjacentPosts(c); prev == nil || prev.ID != b.ID || next != nil {
+		t.Fatalf("最晚文章不应有下一篇，实际 prev=%v next=%v", prev, next)
+	}
+
+	list, total, err := db.Posts(PostQuery{Category: "cat-a", PerPage: 10})
+	if err != nil || len(list) != 2 || total != 2 {
+		t.Fatalf("分类过滤应为 2 篇，实际 list=%d total=%d err=%v", len(list), total, err)
+	}
+}
