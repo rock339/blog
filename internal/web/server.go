@@ -318,7 +318,7 @@ func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
 	hash := s.staticHash(sub, p)
 	if staticCompressible(p) {
-		addVary(w.Header(), "Accept-Encoding")
+		addVary(w.Header())
 		if acceptsGzip(r) {
 			if gz, ok := s.staticGzip(sub, p); ok {
 				etag := `"` + hash + `-gzip"`
@@ -562,7 +562,7 @@ func (s *Server) compress(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		addVary(w.Header(), "Accept-Encoding")
+		addVary(w.Header())
 		gz := &gzipWriter{ResponseWriter: w}
 		next.ServeHTTP(gz, r)
 		gz.Close()

@@ -53,7 +53,6 @@ func (s *Server) cleanupLoop(ctx context.Context) {
 		case <-ticker.C:
 			s.DB.CleanupSessions()
 			s.DB.CleanupCaptcha()
-			_, _ = s.DB.SQL().ExecContext(ctx, `DELETE FROM rate_events WHERE ts < ?`, float64(time.Now().Add(-48*time.Hour).Unix()))
 			s.autoBackup()
 		}
 	}

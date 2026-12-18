@@ -380,6 +380,7 @@ func (s *Server) linksApply(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusForbidden, "来源校验失败")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, formBodyMax)
 	if err := r.ParseForm(); err != nil {
 		failJSON(w, http.StatusBadRequest, "表单无效")
 		return
@@ -406,7 +407,7 @@ func (s *Server) linksApply(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusBadRequest, "站点地址需以 http(s):// 开头")
 		return
 	}
-	if avatar != "" && !strings.HasPrefix(avatar, "http") {
+	if avatar != "" && !strings.HasPrefix(avatar, "http://") && !strings.HasPrefix(avatar, "https://") {
 		failJSON(w, http.StatusBadRequest, "头像需为完整 URL")
 		return
 	}
@@ -505,7 +506,7 @@ func feedCDATA(s string) string {
 func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	addVary(w.Header(), "Accept-Encoding")
+	addVary(w.Header())
 	if s.serveCachedBody(w, r, "") {
 		return
 	}
@@ -562,7 +563,7 @@ func (s *Server) feedXML(w http.ResponseWriter, r *http.Request) {
 func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	addVary(w.Header(), "Accept-Encoding")
+	addVary(w.Header())
 	if s.serveCachedBody(w, r, "") {
 		return
 	}
@@ -623,7 +624,7 @@ func (s *Server) feedAtom(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sitemap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	addVary(w.Header(), "Accept-Encoding")
+	addVary(w.Header())
 	if s.serveCachedBody(w, r, "") {
 		return
 	}

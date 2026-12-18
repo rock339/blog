@@ -161,8 +161,8 @@ func (s *Service) NotifyEvent(kind, title, body, target string, subjectID int64)
 		return
 	}
 	if !security && cfg.MergeWindow > 0 && isCommentEvent(kind) {
-		if merged, summary := s.mergeEvent(cfg, kind, title, body, target); merged {
-			go s.deliver(cfg, "合并通知", summary, target, false, false)
+		if merged, summary := s.mergeEvent(cfg, kind, title, target); merged {
+			s.goSafe(func() { s.deliver(cfg, "合并通知", summary, target, false) })
 			return
 		}
 	}
@@ -171,11 +171,11 @@ func (s *Service) NotifyEvent(kind, title, body, target string, subjectID int64)
 		sendTitle = "新评论"
 	}
 	if !security {
-		go s.deliver(cfg, sendTitle, body, target, false, false)
+		s.goSafe(func() { s.deliver(cfg, sendTitle, body, target, false) })
 		return
 	}
 	sendTitle = "安全提醒 · " + title
-	go s.deliver(cfg, sendTitle, body, target, true, true)
+	s.goSafe(func() { s.deliver(cfg, sendTitle, body, target, true) })
 }
 
 // isCommentEvent 评论类事件（参与合并与分级）。
@@ -244,7 +244,7 @@ func (s *Service) allowRate(limit int) bool {
 }
 
 // mergeEvent 评论爆发合并：前两条即时送达，其后合并成摘要。
-func (s *Service) mergeEvent(cfg Config, kind, title, body, target string) (bool, string) {
+func (s *Service) mergeEvent(cfg Config, kind, title, target string) (bool, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -275,8 +275,20 @@ func titleLabel(kind string) string {
 	return "评论"
 }
 
+// goSafe 在独立 goroutine 中推送并捕获 panic，避免单个推送任务异常导致整个进程退出。
+func (s *Service) goSafe(fn func()) {
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("bark: 推送任务 panic: %v", rec)
+			}
+		}()
+		fn()
+	}()
+}
+
 // deliver 投递到所有设备。
-func (s *Service) deliver(cfg Config, title, body, target string, security bool, call bool) {
+func (s *Service) deliver(cfg Config, title, body, target string, security bool) {
 	title = util.Truncate(title, 40)
 	body = util.Truncate(strings.TrimSpace(body), cfg.ContentMax)
 	level := cfg.LevelNormal
@@ -303,7 +315,7 @@ func (s *Service) deliver(cfg Config, title, body, target string, security bool,
 		if s.deviceCooling(dev.DeviceKey) {
 			continue
 		}
-		if err := s.send(cfg, dev, params); err != nil {
+		if err := s.send(dev, params); err != nil {
 			log.Printf("bark: 推送到 %s 失败：%v", dev.Name, err)
 			s.markFail(dev.DeviceKey, err)
 		} else {
@@ -344,7 +356,7 @@ func (s *Service) markOK(key string) {
 }
 
 // send 单设备投递（含重试）。
-func (s *Service) send(cfg Config, dev Device, params map[string]any) error {
+func (s *Service) send(dev Device, params map[string]any) error {
 	body, contentType, err := s.buildBody(dev, params)
 	if err != nil {
 		return err
@@ -402,7 +414,7 @@ func (s *Service) Test() Result {
 	}
 	res := Result{OK: true}
 	for _, dev := range cfg.Devices {
-		if err := s.send(cfg, dev, params); err != nil {
+		if err := s.send(dev, params); err != nil {
 			res.OK = false
 			res.Details = append(res.Details, fmt.Sprintf("%s：失败（%v）", dev.Name, err))
 		} else {

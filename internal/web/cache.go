@@ -506,7 +506,8 @@ func (s *Server) cacheJanitor(ctx context.Context) {
 
 // serveCachedBody 尝试直接输出页面缓存（支持预压缩），命中返回 true。
 func (s *Server) serveCachedBody(w http.ResponseWriter, r *http.Request, contentType string) bool {
-	if !s.cache.Enabled() || r.Method != http.MethodGet || !cacheableRequest(r) {
+	// HEAD 与 GET 共用缓存：否则探活之类的 HEAD 请求会绕过缓存，每次都触发完整渲染。
+	if !s.cache.Enabled() || (r.Method != http.MethodGet && r.Method != http.MethodHead) || !cacheableRequest(r) {
 		return false
 	}
 	body, gz, ok := s.cache.Get(s.cache.key(r))
@@ -517,13 +518,16 @@ func (s *Server) serveCachedBody(w http.ResponseWriter, r *http.Request, content
 		w.Header().Set("Content-Type", contentType)
 	}
 	w.Header().Set("X-Cache", "HIT")
-	addVary(w.Header(), "Accept-Encoding")
+	addVary(w.Header())
 	if acceptsGzip(r) && len(gz) > 0 {
 		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(gz)
 		return true
 	}
+	// 正文长度已知，显式声明后可免掉分块传输编码。
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 	return true

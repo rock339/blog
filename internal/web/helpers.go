@@ -52,15 +52,16 @@ func acceptsGzip(r *http.Request) bool {
 	return strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip")
 }
 
-func addVary(h http.Header, value string) {
+// addVary 标记响应随 Accept-Encoding 变化，避免缓存把 gzip 版本发给不支持的客户端。
+func addVary(h http.Header) {
 	for _, v := range h.Values("Vary") {
 		for _, part := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), value) {
+			if strings.EqualFold(strings.TrimSpace(part), "Accept-Encoding") {
 				return
 			}
 		}
 	}
-	h.Add("Vary", value)
+	h.Add("Vary", "Accept-Encoding")
 }
 
 func formatElapsed(d time.Duration) string {
@@ -101,7 +102,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, tpl string, 
 		if acceptsGzip(r) && len(gz) > 0 {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Encoding", "gzip")
-			addVary(w.Header(), "Accept-Encoding")
+			addVary(w.Header())
 			w.Header().Set("X-Cache", "MISS")
 			w.WriteHeader(status)
 			_, _ = w.Write(gz)
@@ -132,6 +133,10 @@ func okJSON(w http.ResponseWriter, v any) {
 func failJSON(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]any{"ok": false, "error": msg})
 }
+
+// formBodyMax 公共表单接口的请求体上限。这类表单只有几个短字段，
+// 不设上限时未登录请求可在限流生效前让服务读满 10MB。
+const formBodyMax = 64 << 10
 
 func readJSON(r *http.Request, dst any) error {
 	defer func() { _ = r.Body.Close() }()

@@ -287,6 +287,11 @@ func (s *Server) searchPage(w http.ResponseWriter, r *http.Request) {
 	posts := []store.Post{}
 	total := 0
 	if q != "" {
+		// 搜索页不走页面缓存，每次都要全表匹配正文，按 IP 限流以免被刷爆。
+		if !s.db(r).RateAllow("search-page", clientIP(r), 60, time.Minute) {
+			http.Error(w, "搜索太频繁，请稍后再试", http.StatusTooManyRequests)
+			return
+		}
 		posts, total, _ = s.db(r).PostsBrief(store.PostQuery{Page: page, PerPage: per, Search: q})
 		s.applyDefaultCover(posts)
 	}
@@ -389,6 +394,7 @@ func (s *Server) unsubscribeConfirm(w http.ResponseWriter, r *http.Request) {
 		failJSON(w, http.StatusForbidden, "来源校验失败")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, formBodyMax)
 	if err := r.ParseForm(); err != nil {
 		failJSON(w, http.StatusBadRequest, "表单无效")
 		return

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -135,6 +136,8 @@ func (s *Service) Migrate() (int, error) {
 		}
 		key := filepath.ToSlash(rel)
 		if err := s.uploadFile(path, s.objectKey(key)); err != nil {
+			// 单个文件失败不中断整体迁移，但必须留下记录，否则管理员无从得知有遗漏。
+			log.Printf("oss: 迁移 %s 失败：%v", key, err)
 			return nil
 		}
 		count++

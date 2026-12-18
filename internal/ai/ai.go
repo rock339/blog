@@ -81,7 +81,7 @@ type Service struct {
 
 func New(db *store.DB) *Service { return &Service{db: db} }
 
-func (s *Service) config() (map[string]string, []Provider, *Provider) {
+func (s *Service) config() (map[string]string, *Provider) {
 	cfg := s.db.Settings()
 	var providers []Provider
 	if cfg["ai_providers"] != "" {
@@ -97,12 +97,12 @@ func (s *Service) config() (map[string]string, []Provider, *Provider) {
 	if active == nil && len(providers) > 0 {
 		active = &providers[0]
 	}
-	return cfg, providers, active
+	return cfg, active
 }
 
 // Enabled 是否启用。
 func (s *Service) Enabled() bool {
-	cfg, _, p := s.config()
+	cfg, p := s.config()
 	return setting.Bool(cfg, "ai_enabled") && p != nil && p.APIKey != ""
 }
 
@@ -125,7 +125,7 @@ type completionResponse struct {
 }
 
 func (s *Service) complete(ctx context.Context, system, user string, maxTokens int) (string, error) {
-	cfg, _, p := s.config()
+	cfg, p := s.config()
 	if p == nil {
 		return "", fmt.Errorf("未配置 AI 模型")
 	}
@@ -195,7 +195,7 @@ func (s *Service) complete(ctx context.Context, system, user string, maxTokens i
 
 // Chat 后台对话（支持工具调用，最多 4 轮）。
 func (s *Service) Chat(ctx context.Context, messages []Message, tools []Tool, runner ToolRunner) (*ChatResult, error) {
-	cfg, _, p := s.config()
+	cfg, p := s.config()
 	if p == nil {
 		return nil, fmt.Errorf("未配置 AI 模型")
 	}
